@@ -49,7 +49,7 @@ HERMES_PACKAGES = ("acp_adapter", "agent", "cron", "gateway", "hermes_agent", "h
                    "persistence", "plugins", "pm", "providers", "session_rules", "tools", "tui_gateway", "utils")
 LOADED_AT = time.time()     # about when this process loaded the plugin (a gateway loads it while it starts)
 _AUTOSTASH = re.compile(r"hermes-update-autostash-(\d{8})-(\d{6})")
-_DISABLED = re.compile(r"Disabled plugin '([A-Za-z0-9][A-Za-z0-9._-]{0,95})' in (/[^:\n]{1,400}?):")
+_DISABLED = re.compile(r"Disabled plugin '([A-Za-z0-9][A-Za-z0-9._-]{0,95})' in ((?:[A-Za-z]:[/\\]|/)[^:\n]{1,400}?):")
 _PARKED = re.compile(r"parked:\s*([0-9a-f]{7,64})")
 _RESTORED = re.compile(r"restored:\s*([0-9a-f]{7,64})")
 _STAMP = re.compile(rb"^_config_version:\s*['\"]?(\d{1,4})['\"]?\s*$", re.M)
