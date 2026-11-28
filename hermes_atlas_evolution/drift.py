@@ -271,7 +271,7 @@ def folders_now(snapshot: dict | None) -> list[dict]:
 # keeps running the old code until someone rebuilds it. `overlay_pins` names such scripts; each is read (never run):
 # its 64-hex constants are the pins, and the existing files inside Hermes' folder it names are what they pin.
 _HEX = re.compile(r"\b[0-9a-f]{64}\b")
-_ABSOLUTE = re.compile(r"(?<![\w.])(/[A-Za-z0-9_.+@-]+(?:/[A-Za-z0-9_.+@-]+)+)")
+_ABSOLUTE = re.compile(r"(?<![\w.])((?:[A-Za-z]:[/\\]|/)[A-Za-z0-9_.+@-]+(?:[/\\][A-Za-z0-9_.+@-]+)+)")
 PINS_KEPT = 8
 
 

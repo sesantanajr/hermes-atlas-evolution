@@ -109,7 +109,9 @@ def options(config, runtime_config=None, *, strict: bool = True, problems: list 
     # each "<builder>" or "<builder>|<guide to rebuild the overlay>" (the guide is only said, never read)
     pins = checked("overlay_pins", raw.get("overlay_pins", ()),
                    lambda value: isinstance(value, (list, tuple)) and len(value) <= 8 and all(
-                       isinstance(item, str) and item.startswith(("/", "~")) and 1 < len(item) <= 600
+                       isinstance(item, str)
+                       and (item.startswith(("/", "~")) or Path(item.partition("|")[0].strip()).is_absolute())
+                       and 1 < len(item) <= 600
                        and not any(char in item for char in "\x00\n\r`") for item in value),
                    "evolution.overlay_pins must list up to 8 absolute paths", ())
     return {"lessons": mode, "tool_hints": raw.get("tool_hints", False) is True, "runtime_guard": guard,
