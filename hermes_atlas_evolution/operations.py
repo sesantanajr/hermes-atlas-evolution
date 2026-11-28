@@ -222,6 +222,8 @@ def _open_once(path: Path, timeout: float, **options) -> sqlite3.Connection:
         _ensure_additive(connection, path)
         # A newer version of the plugin only ever adds tables and columns, so a database it upgraded still
         # works here after a downgrade: what this version reads and writes is all still there.
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute(f"PRAGMA journal_size_limit={JOURNAL_LIMIT_BYTES}")
         if sys.platform == "darwin":
@@ -229,6 +231,9 @@ def _open_once(path: Path, timeout: float, **options) -> sqlite3.Connection:
             # Hermes forces full syncs there for its own state.db (hermes_state_wal.py); so does this database.
             connection.execute("PRAGMA checkpoint_fullfsync=1")
             connection.execute("PRAGMA synchronous=FULL")
+        else:
+            connection.execute("PRAGMA synchronous=NORMAL")
+            connection.execute("PRAGMA temp_store=MEMORY")
     except BaseException:
         connection.close()
         raise

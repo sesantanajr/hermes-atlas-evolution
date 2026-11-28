@@ -2,6 +2,10 @@
 
 *Em português: [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md).*
 
+## 0.14.1
+
+- Enforce `PRAGMA busy_timeout=5000`, `journal_mode=WAL`, `synchronous=NORMAL`, and `temp_store=MEMORY` whenever opening `evolution.sqlite3` on Linux, reducing lock contention across profiles and cron jobs.
+
 ## 0.14.0
 
 An audit of ten days of a real fleet (one gateway, 12 profiles) found that the learning passes had stopped in 11 of

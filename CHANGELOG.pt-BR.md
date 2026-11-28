@@ -2,6 +2,10 @@
 
 *In English: [CHANGELOG.md](CHANGELOG.md), with every version.*
 
+## 0.14.1
+
+- Garante `PRAGMA busy_timeout=5000`, `journal_mode=WAL`, `synchronous=NORMAL` e `temp_store=MEMORY` em toda abertura de `evolution.sqlite3` no Linux, evitando contenção entre perfis e cron.
+
 ## 0.14.0
 
 Uma auditoria de dez dias de uma frota de verdade (um gateway, 12 perfis) achou as rodadas de aprendizado paradas em 11
