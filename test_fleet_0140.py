@@ -267,7 +267,8 @@ class DriftTest(Scratch):
     def receipt(self, **change):
         folder = self.home / "logs" / "update_receipts"
         folder.mkdir(parents=True, exist_ok=True)
-        body = json.loads(json.dumps({**RECEIPT, **change}).replace("{home}", str(self.home)))
+        escaped_home = json.dumps(str(self.home))[1:-1]
+        body = json.loads(json.dumps({**RECEIPT, **change}).replace("{home}", escaped_home))
         (folder / "update_20261125_140152_1_x.json").write_text(json.dumps(body))
 
     def test_a_receipt_in_plain_fields(self):
@@ -374,7 +375,7 @@ class DriftTest(Scratch):
         script = folder / "build_overlay.py"
         script.write_text(
             '"""Build the pinned handler overlay."""\nimport hashlib\nfrom pathlib import Path\n\n'
-            f"SOURCE = Path('{install}/tools/mcp_tool_handlers.py')\n"
+            f"SOURCE = Path({(install / 'tools' / 'mcp_tool_handlers.py').as_posix()!r})\n"
             f"EXPECTED = '{pin}'  # was 35054a28... before\n"
             "OUT = Path('/opt/elsewhere')\n")
         return script
