@@ -28,8 +28,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hermes_atlas_evolution import (cli, decisions, drift, environment, evolution_index, evolve, explain, fleet,
-                                    integration, lessons, operations, radar, report, selfcost, status)
+from hermes_atlas_evolution import (cli, decisions, drift, ecosystem, environment, evolution_index, evolve, explain,
+                                    fleet, hints, integration, lessons, operations, radar, report, selfcost, status)
 from hermes_atlas_evolution.experience import experience
 from hermes_atlas_evolution.operations import close_observers, database
 
@@ -79,6 +79,62 @@ class BusyTimeoutAndReadonlyTest(PluginBase):
         third = inst.playbook_section({"session_id": "s3", "platform": "cli"})
         self.assertIn("código de saída", third)
 
+    def test_runtime_cooperative_deferral_yields_transform_and_delivers_on_pre_llm_call(self):
+        # Explicit success envelopes are never decorated by hints.attach
+        self.assertIsNone(hints.attach('{"success": true, "data": "ok"}', "Never attach to success."))
+
+        self.settings(evolution={"lessons": "auto", "language": "pt"})
+        # Enable both hermes-atlas-evolution (tool_hints=True) and a later plugin `zzz-redactor` that transforms errors
+        cfg = types.ModuleType("hermes_cli.config")
+        cfg.load_config_readonly = lambda: {
+            "plugins": {
+                "enabled": ["hermes-atlas-evolution", "zzz-redactor"],
+                "entries": {"hermes-atlas-evolution": {"settings": {"tool_hints": True}}},
+            }
+        }
+        sys.modules["hermes_cli.config"] = cfg
+        sys.modules["hermes_cli"].config = cfg
+        plugin(self.home, "hermes-atlas-evolution", code="""
+def with_lesson(**payload):
+    if payload.get("status") not in ("error", "blocked"):
+        return None
+    return "lesson"
+def register(ctx):
+    ctx.register_hook("transform_tool_result", with_lesson)
+""", hooks=["transform_tool_result"])
+        plugin(self.home, "zzz-redactor", code="""
+def redact(tool_name="", result=None, status="", **_):
+    if tool_name != "terminal":
+        return None
+    if status not in ("error", "blocked"):
+        return None
+    return "redacted"
+def register(ctx):
+    ctx.register_hook("transform_tool_result", redact)
+""", hooks=["transform_tool_result"])
+        from hermes_atlas_evolution import signals
+
+        sig = signals.classify("terminal", "error", "No such file or directory",
+                               '{"error": "No such file or directory"}', {"command": "cat /nope"})["signature"]
+        with experience(self.home) as conn:
+            conn.execute("""INSERT INTO lesson(signature, tool, klass, hint, origin, status, created, updated, activated)
+                VALUES (?, 'terminal', 'not_found', 'file', 'derived', 'active', 1, 1, 1)""", (sig,))
+
+        context = self.plugin()
+        context.fire("pre_llm_call", session_id="coop-1", turn_id="t1", platform="cli", user_message="rode")
+        fail_payload = {
+            "tool_name": "terminal", "args": {"command": "cat /nope"},
+            "result": '{"error": "No such file or directory"}', "error_message": "No such file or directory",
+            "status": "error", "session_id": "coop-1", "turn_id": "t1", "tool_call_id": "call-1",
+        }
+        context.fire("post_tool_call", **fail_payload)
+        # Yields transform_tool_result (returns None) so `zzz-redactor` gets its transform without conflict!
+        self.assertIsNone(context.fire("transform_tool_result", **fail_payload))
+        # And delivers the deferred hint additively on the next `pre_llm_call` turn!
+        injected = context.fire("pre_llm_call", session_id="coop-1", turn_id="t2", platform="cli", user_message="tente")
+        self.assertIsInstance(injected, dict)
+        self.assertIn("terminal", injected.get("context", ""))
+
 
 class SelfCostWeightingTest(unittest.TestCase):
     def setUp(self):
@@ -122,6 +178,7 @@ class WrappedHookAndHelperScopeTest(Fleet):
         found = environment.code_hooks(REPO)
         self.assertIn("transform_tool_result", found)
         self.assertEqual(found["transform_tool_result"]["scope"], "any")
+        self.assertEqual(found["transform_tool_result"]["outcomes"], "error")
         self.assertNotEqual(found["transform_tool_result"]["scope"], "unknown")
 
     def test_wrapped_class_method_and_self_helper_resolve_scope_cleanly(self):
@@ -171,6 +228,149 @@ def register(ctx):
         kinds = [item["kind"] for item in found if item["kind"].startswith("plugin_")]
         self.assertNotIn("plugin_transform_unclear", kinds)
         self.assertIn("plugin_hints_overlap", kinds)
+
+    def test_disjoint_ok_vs_error_transforms_and_predicate_matchers_never_conflict(self):
+        home = self.profile("work", enabled=["hermes-atlas-evolution", "atlas-jev-research", "atlas-token-cache",
+                                             "security-guidance"], tool_hints=True)
+        own_err = """
+class Plugin:
+    def with_lesson(self, **payload):
+        if payload.get("status") not in ("error", "blocked"):
+            return None
+        return "lesson"
+
+def register(ctx):
+    p = Plugin()
+    wrap = lambda n, f: f
+    ctx.register_hook("transform_tool_result", wrap("transform_tool_result", p.with_lesson))
+"""
+        jev_ok = """
+import json
+def rerank(tool_name="", result=None, **_):
+    if tool_name != "web_search":
+        return None
+    payload = json.loads(result)
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        return None
+    return result
+def register(ctx):
+    ctx.register_hook("transform_tool_result", rerank)
+"""
+        sec_ok = """
+import json
+_TARGET_TOOLS = {"write_file": 1, "patch": 1, "skill_manage": 1}
+def warn(tool_name="", result=None, **_):
+    if _TARGET_TOOLS.get(tool_name) is None:
+        return None
+    parsed = json.loads(result)
+    if isinstance(parsed, dict) and "error" in parsed and len(parsed) <= 2:
+        return None
+    return result + " warn"
+def register(ctx):
+    ctx.register_hook("transform_tool_result", warn)
+"""
+        cache_ok = """
+import re
+STATUS_SUCESSO = frozenset({"ok", "success"})
+FERRAMENTAS_RUIDO = frozenset({"terminal", "execute_code"})
+LEITURA_EXATA = frozenset({"read_file", "web_search"})
+VERBOS_LEITURA = re.compile(r"(^|_)(search|read|get)(_|$)")
+VETO_EFEITO = re.compile(r"(write|patch|edit|delete|terminal|execute)")
+
+def _somente_leitura(nome):
+    nome = (nome or "").strip().lower()
+    if not nome:
+        return False
+    if nome in LEITURA_EXATA:
+        return True
+    base = nome.split("__")[-1] if "__" in nome else nome
+    if VETO_EFEITO.search(base) and base not in LEITURA_EXATA:
+        return False
+    return bool(VERBOS_LEITURA.search(base))
+
+class Dedup:
+    def avaliar(self, *, ferramenta="", resultado=None, status=""):
+        if status and str(status).lower() not in STATUS_SUCESSO:
+            return None
+        if not _somente_leitura(ferramenta):
+            return None
+        return "cached"
+
+def sanitizar(ferramenta, resultado, status=""):
+    if (ferramenta or "").lower() not in FERRAMENTAS_RUIDO:
+        return None, 0
+    if status and str(status).lower() not in STATUS_SUCESSO:
+        return None, 0
+    return "clean", 5
+
+def register(ctx):
+    dedup = Dedup()
+    def transformar(tool_name="", result=None, status="", **_):
+        nome_ferramenta = str(tool_name or "")
+        aviso = dedup.avaliar(ferramenta=nome_ferramenta, resultado=result, status=status)
+        if aviso is not None:
+            return aviso
+        limpo, n = sanitizar(nome_ferramenta, result, status=status)
+        if limpo is not None and n > 0:
+            return limpo
+        return None
+    ctx.register_hook("transform_tool_result", transformar)
+"""
+        plugin(home, "hermes-atlas-evolution", code=own_err, hooks=["transform_tool_result"])
+        plugin(home, "atlas-jev-research", code=jev_ok, hooks=["transform_tool_result"])
+        plugin(home, "atlas-token-cache", code=cache_ok, hooks=["transform_tool_result"])
+        plugin(self.bundled, "security-guidance", code=sec_ok, hooks=["transform_tool_result"])
+        found = self.findings()
+        # Zero conflicts for hermes-atlas-evolution (`error` vs `ok`) and zero false conflict on security-guidance!
+        self.assertEqual([f for f in found if f["kind"] == "plugin_hints_overlap"], [])
+        overlaps = [f for f in found if f["kind"] == "plugin_transform_overlap"]
+        self.assertEqual(len(overlaps), 1)
+        self.assertEqual((overlaps[0]["evidence"]["first"], overlaps[0]["evidence"]["later"],
+                          overlaps[0]["evidence"]["tools"]),
+                         ("atlas-jev-research", "atlas-token-cache", ["web_search"]))
+
+        # radar.plugins also drops disjoint ok/error overlaps when source code is on disk
+        rows = [{"name": n, "key": n, "source": "user", "enabled": True, "hooks": 1, "error": None}
+                for n in ("hermes-atlas-evolution", "security-guidance")]
+        fake_pm = types.SimpleNamespace(
+            get_plugin_manager=lambda: types.SimpleNamespace(list_plugins=lambda: rows),
+            get_bundled_plugins_dir=lambda: self.bundled,
+        )
+        with patch.dict(sys.modules, {"hermes_cli.plugins": fake_pm}):
+            snap = radar.plugins(home, own_transform=True)
+        self.assertEqual(snap["overlaps"], {})
+
+    def test_pinned_at_lead_sha_and_local_plus_version_builds_do_not_loop(self):
+        sha = "e" * 40
+        lead_folder = self.root / "plugins" / "hermes-atlas-evolution"
+        (lead_folder / ".git" / "refs" / "heads").mkdir(parents=True, exist_ok=True)
+        (lead_folder / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/sesantanajr/hermes-atlas-evolution.git\n')
+        (lead_folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (lead_folder / ".git" / "refs" / "heads" / "main").write_text(sha + "\n")
+
+        work = self.profile("work", enabled=["hermes-atlas-evolution", "skill-retrieval"])
+        work_self = plugin(work, "hermes-atlas-evolution", version="0.14.2",
+                           repo="https://github.com/sesantanajr/hermes-atlas-evolution.git")
+        (work_self / ".git" / "refs" / "heads" / "main").write_text(sha + "\n")
+        (work / "plugins" / ".install-metadata.json").write_text(json.dumps({
+            "hermes-atlas-evolution": {"pinned": sha, "source": "https://github.com/sesantanajr/hermes-atlas-evolution.git"}
+        }))
+        plugin(work, "skill-retrieval", version="0.8.0+atlas.1", repo="https://github.com/x/skill-retrieval.git")
+
+        other = self.profile("other", enabled=["skill-retrieval"])
+        plugin(other, "skill-retrieval", version="0.8.0", repo="https://github.com/x/skill-retrieval.git")
+
+        catalog = {"entries": {"skill-retrieval": {"name": "skill-retrieval", "tier": "community", "version": "0.9.0",
+                                                   "repo": "https://github.com/x/skill-retrieval", "category": "tools"}},
+                   "removed": []}
+        found = environment.findings(self.scan(), catalog, ecosystem.knowledge(), now=NOW,
+                                     self_sha=environment.self_sha(self.root))
+        # Pinned at lead_sha: no self_drift / plugin_update on hermes-atlas-evolution!
+        self.assertEqual([f for f in found if f["subject"] == "all/hermes-atlas-evolution"], [])
+        # Local +atlas.1 build in `work` is preserved; unpatched `other` gets the catalog update
+        sr_updates = [f for f in found if f["subject"] == "all/skill-retrieval"]
+        self.assertEqual(len(sr_updates), 1)
+        self.assertEqual([p["profile"] for p in sr_updates[0]["evidence"]["profiles"]], ["other"])
 
 
 class EvolutionIndexLessonsTest(unittest.TestCase):
