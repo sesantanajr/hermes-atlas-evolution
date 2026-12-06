@@ -1,35 +1,24 @@
-## What this changes
+## Summary
 
-<!-- One or two sentences. Link the issue if there is one. -->
+<!-- 1–2 sentences describing what changed and why. Link the issue if there is one. -->
 
-## Why
+## Verification
 
-<!-- The problem, with the evidence you have. -->
+- [ ] `python -m unittest discover -s tests -v` passes with a throwaway `HOME` / `HERMES_HOME` (`tests` branch or `tests-<branch>`)
+- [ ] `hermes plugins validate . --json` reports `"ok": true` and `"security scan": "safe"` (or noted if Hermes CLI was unavailable)
+- [ ] Every bug fix includes a regression test on `tests-<your-branch>` that fails without the fix
 
-## How it was tested
+## Privacy, safety & zero-conflict guarantees
 
-<!-- Commands you ran and what they showed. -->
+- [ ] Zero conversation text, prompts, tool arguments, raw tool output, memory text, or raw log lines stored
+- [ ] Hooks fail open, respect per-caller SQLite timeouts (`35 ms` observers, `250 ms` `mode=ro` prompt/hints), and yield `transform_tool_result` cooperatively when a later plugin transforms errors
+- [ ] Zero network access of its own, zero telemetry, zero self-updating code (catalog rule 3), and zero new runtime dependencies (Python 3.11+ stdlib only)
+- [ ] Child processes strip approval-bypass variables (`HERMES_YOLO*`, `HERMES_ACP_AUTO_APPROVE`), and `.env` / `auth.json` are never touched (catalog rules 11 & 12)
+- [ ] Every Hermes change is reversible, re-verified on disk right before execution, and recorded with its undo
 
-- [ ] `python -m unittest discover -s tests -v` passes, with the suite of the `tests` branch checked out in `tests/` (see CONTRIBUTING.md)
-- [ ] It also passes with the Python interpreter of a Hermes installation, or I had none available
-- [ ] `hermes plugins validate .` passes without warnings, or I could not run it (say why)
-- [ ] A fix comes with a regression test that fails without it, pushed to a `tests-<your-branch>` branch (or the PR says it is needed)
+## Documentation & localization (`EN` · `ES` · `PT-BR`)
 
-## Privacy and safety
-
-- [ ] No conversation text, tool argument, tool output, memory content or raw log line is stored or logged
-- [ ] Any new stored value is a counter, a fixed label or a filtered identifier, and a test proves it
-- [ ] Hook callbacks still fail open and write through the shared observer connection
-- [ ] Nothing new reaches the agent without the operator's approval or setting, and a new change to Hermes is reversible, recorded with its undo and follows the mode (Manual changes nothing by itself)
-- [ ] Decisions still refuse to run in an agent's shell, and a refused approval never becomes advice
-- [ ] No network access of its own and no self-updating code (catalog rule 3), no new model call outside the reflector, and no new runtime dependency
-- [ ] No child process inherits `HERMES_YOLO_MODE`, `HERMES_YOLO` or `HERMES_ACP_AUTO_APPROVE`, and nothing reads `.env`, `auth.json` or another credential store (catalog rules 11 and 12)
-
-## Documentation
-
-- [ ] Both language sections of `README.md`, and `docs/en-US/` and `docs/pt-BR/`, are updated together
-- [ ] The README's Disclosure section still matches the code (catalog rule 13), and the README stays Markdown only, with no raw HTML
-- [ ] New text a person or the agent reads has its English and Portuguese pair in `hermes_atlas_evolution/catalog.py`
-- [ ] Every command, option, setting and number in the docs exists in the code, and commands read `hermes -p <profile> evolution …`
-- [ ] No shipped file shows a command piped into a shell (Hermes' install scan reads every file)
-- [ ] `CHANGELOG.md` and `CHANGELOG.pt-BR.md` have an entry
+- [ ] `README.md`, `README.pt-BR.md`, and `README.es.md` stay pure Markdown (no raw HTML, no commands piped into a shell) and keep the Rule-13 Disclosure accurate
+- [ ] `docs/en-US/`, `docs/pt-BR/`, and `docs/es/` are updated in sync, with commands written as `hermes -p <profile> evolution …`
+- [ ] Any new user-facing runtime/error string in Python has its `(English, Portuguese)` entry in `hermes_atlas_evolution/catalog.py`
+- [ ] `CHANGELOG.md`, `CHANGELOG.pt-BR.md`, and `CHANGELOG.es.md` are updated

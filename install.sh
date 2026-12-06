@@ -29,7 +29,7 @@ err() { printf '%s\n' "$*" >&2; }
 usage() {
   case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
     pt*|PT*)
-      say "Uso: sh install.sh [--all | --profiles a,b] [--install-missing] [--catalog] [--yes] [--restart]"
+      say "Uso: sh install.sh [--all | --profiles a,b] [--install-missing] [--catalog] [--yes] [--restart] [--version]"
       say "  --all              todos os perfis deste Hermes"
       say "  --profiles a,b     só estes perfis"
       say "                     (sem nenhum dos dois, pergunta no terminal quais; sem terminal, para)"
@@ -37,9 +37,21 @@ usage() {
       say "  --catalog          instala pelo catálogo de plugins do Hermes (a versão revisada), não pelo GitHub"
       say "  --yes              sem perguntas"
       say "  --restart          reinicia o gateway no fim (depois de conferir o serviço dele)"
+      say "  --version          mostra a versão do instalador local"
+      return ;;
+    es*|ES*)
+      say "Uso: sh install.sh [--all | --profiles a,b] [--install-missing] [--catalog] [--yes] [--restart] [--version]"
+      say "  --all              todos los perfiles de este Hermes"
+      say "  --profiles a,b     solo estos perfiles"
+      say "                     (sin ninguno de los dos, pregunta en la terminal cuáles; sin terminal, se detiene)"
+      say "  --install-missing  instala también donde el plugin aún no está"
+      say "  --catalog          instala desde el catálogo de plugins de Hermes (la versión revisada), no desde GitHub"
+      say "  --yes              sin preguntas"
+      say "  --restart          reinicia el gateway al final (después de verificar su servicio)"
+      say "  --version          muestra la versión del instalador local"
       return ;;
   esac
-  say "Usage: sh install.sh [--all | --profiles a,b] [--install-missing] [--catalog] [--yes] [--restart]"
+  say "Usage: sh install.sh [--all | --profiles a,b] [--install-missing] [--catalog] [--yes] [--restart] [--version]"
   say "  --all              every profile of this Hermes"
   say "  --profiles a,b     only these profiles"
   say "                     (with neither, it asks on the terminal which ones; without a terminal it stops)"
@@ -47,6 +59,7 @@ usage() {
   say "  --catalog          install from the Hermes plugin catalog (the reviewed version), not from GitHub"
   say "  --yes              no questions"
   say "  --restart          restart the gateway at the end (after checking its service)"
+  say "  --version          print the local checkout version"
 }
 
 # A terminal to ask on: stdin, or /dev/tty when the script itself comes through a pipe.
@@ -195,6 +208,10 @@ main() {
         shift; PROFILES="$1" ;;
       --profiles=*) PROFILES="${1#--profiles=}" ;;
       -h|--help) usage; exit 0 ;;
+      -V|--version)
+        dir="$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || pwd)"
+        ver="$(sed -n 's/^version:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.yaml" 2>/dev/null | head -n1)"
+        say "$PLUGIN ${ver:-unknown}"; exit 0 ;;
       *) err "Unknown option: $1"; usage >&2; exit 2 ;;
     esac
     shift

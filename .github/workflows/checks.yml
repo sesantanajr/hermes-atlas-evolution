@@ -33,6 +33,21 @@ jobs:
         run: sh -n install.sh
       - name: Panel syntax
         run: node --check dashboard/dist/index.js
+      - name: Manifest and documentation sanity
+        run: |
+          python - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path(".")
+          ver = re.search(r'^version:\s*"([^"]+)"', (root / "plugin.yaml").read_text("utf-8"), re.M).group(1)
+          assert json.loads((root / "dashboard/manifest.json").read_text("utf-8"))["version"] == ver
+          from hermes_atlas_evolution import __version__
+          assert __version__ == ver, (__version__, ver)
+          for name in ("README.md", "README.pt-BR.md", "README.es.md"):
+              p = root / name
+              if p.exists():
+                  txt = p.read_text("utf-8")
+                  assert not re.search(r"<(?:div|span|img|details|summary|br|p|table|a)\b", txt, re.I), f"raw HTML in {name}"
+          PY
 
   tests:
     name: Tests · Python ${{ matrix.python-version }} on ${{ matrix.os }}

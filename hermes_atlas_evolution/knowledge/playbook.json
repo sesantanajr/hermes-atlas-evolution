@@ -1,7 +1,7 @@
 {
  "_about": "Every situation Atlas Evolution recognises across the profiles of a Hermes, and what it does. level: auto = done by itself in Mode auto (always recorded with its undo); safe = also in Mode assist; propose = applied on one key, with its undo; manual = the command is shown, because its undo is not certain; advice = worth knowing, nothing to run.",
  "playbook": {
-  "_version": "0.9.0",
+  "_version": "0.14.2",
   "plugin_removed": {
    "level": "manual",
    "risk": "high",
@@ -145,8 +145,8 @@
   "skill_lock": {
    "level": "auto",
    "risk": "medium",
-   "action": "hermes curator lock <skill>",
-   "undo": "hermes curator unlock <skill>",
+   "action": "hermes -p <profile> curator lock <skill>",
+   "undo": "hermes -p <profile> curator unlock <skill>",
    "title_en": "A skill the curator keeps rewriting",
    "title_pt": "Skill que o curador reescreve sem parar",
    "advice_en": "Each rewrite spends a model call. Lock it; your own edits still apply.",
@@ -179,8 +179,8 @@
    "undo": "hermes -p <profile> config set plugins.entries.hermes-atlas-evolution.settings.tool_hints true",
    "title_en": "This plugin's lesson hints hide another plugin's change",
    "title_pt": "As dicas de lição deste plugin escondem a mudança de outro plugin",
-   "advice_en": "Turn this plugin's tool_hints off in that profile (the command is below): lessons still reach the agent at the start of each session.",
-   "advice_pt": "Desligue o tool_hints deste plugin nesse perfil (o comando está abaixo): as lições continuam chegando ao agente no começo de cada sessão."
+   "advice_en": "Turn this plugin's tool_hints off in that profile (the command is below): lessons still reach the agent at the start of each session. (When another plugin loads after Atlas Evolution, Atlas Evolution yields automatically and delivers hints on the next turn.)",
+   "advice_pt": "Desligue o tool_hints deste plugin nesse perfil (o comando está abaixo): as lições continuam chegando ao agente no começo de cada sessão. (Quando outro plugin carrega depois do Atlas Evolution, o Atlas Evolution cede a vez automaticamente e entrega as dicas no próximo turno.)"
   },
   "self_off": {
    "level": "manual",
@@ -215,7 +215,7 @@
   "doctor_checkpoints": {
    "level": "owner",
    "risk": "low",
-   "action": "hermes checkpoints prune",
+   "action": "hermes -p <profile> checkpoints prune",
    "undo": "none: pruned snapshots are gone",
    "title_en": "Rollback snapshots are above Hermes' size cap",
    "title_pt": "Os pontos de restauração passaram do limite do Hermes",

@@ -1,100 +1,77 @@
-# Primeiros passos
+# Primeiros Passos
 
-[English](../en-US/getting-started.md) · **Português (Brasil)** · [Início da documentação](README.md)
+[English](../en-US/getting-started.md) · **Português (Brasil)** · [Español](../es/getting-started.md) · [Início da Documentação](README.md)
 
-Do zero a um Hermes que aprende com os próprios erros, em uns dez minutos.
+Do zero a uma frota Hermes observável e em evolução contínua em menos de cinco minutos.
 
-## 1. O que você precisa
+## 1. Pré-requisitos
 
-- **Hermes Agent 0.23.1 ou superior**, com `hermes --version` funcionando no seu terminal.
-- `git` (o Hermes usa para instalar plugins).
-- Mais nada: o plugin usa só a biblioteca padrão do Python.
+- **Hermes Agent `>= 0.23.1`** (`hermes --version` funcionando no terminal; validado até a `0.23.6`).
+- `git` (usado pelo instalador oficial de plugins do Hermes).
+- Nenhuma dependência Python adicional — usa exclusivamente a biblioteca padrão do Python `3.11–3.14`.
 
-## 2. Instalar
+## 2. Instalação
 
-O Hermes carrega plugins **por perfil**. Escolha um dos jeitos abaixo.
+O Hermes carrega plugins **por perfil**. Use `-p <perfil>` nos perfis nomeados (`default` é o perfil raiz).
 
-**Um perfil, pelo catálogo de plugins do Hermes** (a versão revisada; para um perfil com nome, acrescente `-p <perfil>`):
+### Opção A — Um perfil (Catálogo de Plugins do Hermes)
 
 ```bash
 hermes plugins install hermes-atlas-evolution
 hermes plugins enable hermes-atlas-evolution
+
+# Perfil nomeado
 hermes -p trabalho plugins install hermes-atlas-evolution
 hermes -p trabalho plugins enable hermes-atlas-evolution
 ```
 
-**Um perfil, pelo GitHub** (acompanha este repositório, em vez da versão revisada do catálogo):
+### Opção B — Um perfil (Direto do GitHub)
 
 ```bash
 hermes plugins install sesantanajr/hermes-atlas-evolution --enable
 hermes -p trabalho plugins install sesantanajr/hermes-atlas-evolution --enable
 ```
 
-**Todos os perfis de uma vez**, com o instalador:
+### Opção C — Todos os perfis de uma vez (`install.sh`)
 
 ```bash
 git clone https://github.com/sesantanajr/hermes-atlas-evolution.git
-sh hermes-atlas-evolution/install.sh --install-missing                          # lista os perfis e pergunta quais (Enter = todos)
-sh hermes-atlas-evolution/install.sh --all --yes --install-missing              # todos os perfis, pelo GitHub, sem perguntas
-sh hermes-atlas-evolution/install.sh --all --yes --install-missing --catalog    # o mesmo, pelo catálogo de plugins do Hermes
+sh hermes-atlas-evolution/install.sh --all --yes --install-missing             # pelo GitHub
+sh hermes-atlas-evolution/install.sh --all --yes --install-missing --catalog   # pelo catálogo do Hermes
 ```
 
-O instalador só roda comandos do próprio Hermes: `plugins update hermes-atlas-evolution` onde o plugin está e, com `--install-missing`, `plugins install` onde ele ainda não está (pelo GitHub, ou pelo nome no catálogo com `--catalog`). Uma cópia fixada num commit fica como está, com o comando que a move. Ele também aceita `--profiles default,trabalho` e `--restart` (reinicia o gateway no fim, depois de conferir que o serviço dele consegue subir).
+O `install.sh` executa apenas comandos oficiais do Hermes (`plugins update` onde já existe, `plugins install --enable` onde falta), preserva cópias fixadas com `--ref` mostrando o comando exato, nunca toca em `.env` ou `auth.json`, e aceita `--profiles a,b`, `--restart` e `--version`.
 
-Instalar carrega o plugin num gateway em execução: não precisa reiniciar. O dashboard mostra a aba **Evolution** quando recarrega os plugins (reinicie o dashboard se a aba não aparecer).
+## 3. O que Acontece nos Primeiros 10 Minutos
 
-## 3. A primeira hora
+1. **Carga a quente:** Instalar ativa o plugin num gateway em execução sem precisar reiniciar.
+2. **Releitura de 14 dias:** Dois minutos após carregar (ou na hora com `hermes -p default evolution learn`), a primeira rodada lê até 14 dias do `state.db` em modo somente leitura para que o **Índice de Evolução** e as lições não comecem do zero.
+3. **Frota e doctor offline:** O perfil líder (`default`, ou o primeiro perfil ativo com o plugin) analisa plugins e skills de todos os perfis e roda as checagens do `hermes doctor` sem usar a rede.
+4. **Padrão seguro (`assist`):** Sozinho, remove apenas linhas idênticas palavra por palavra entre `MEMORY.md` e `USER.md` (guardando cópia antes). Todo o resto aguarda você como proposta.
 
-Todo comando diz o perfil a que se refere: `hermes -p default evolution …` para o perfil padrão, `hermes -p trabalho evolution …` para o `trabalho`. Abaixo, `<perfil>` é o seu.
+![Menu interativo de 15 telas no terminal na v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/terminal-menu-pt.png)
 
-1. **Dois minutos depois de carregar**, o relógio do plugin começa a primeira **rodada de aprendizado** em segundo plano. Quer agora? Rode `hermes -p <perfil> evolution learn`.
-2. A primeira rodada **repassa até 14 dias** do histórico do perfil (sessões, chamadas de ferramentas, turnos), então lições e números não começam do zero.
-3. Ela lê **todos os perfis** deste Hermes (plugins, skills, memória) e roda as **checagens do próprio doctor do Hermes** sem rede.
-4. No modo **Assistido** (o padrão) ela só tira uma entrada repetida, palavra por palavra, nos dois arquivos de memória, depois de guardar uma cópia do arquivo. O resto vira proposta e espera você. No **Modo Auto**, que você liga, ela também aplica o que é seguro e reversível: trava uma skill que o curador reescreve sem parar, libera versões antigas de ferramentas, move para a lixeira pastas de instalações que falharam, repara o serviço do gateway quando o Hermes removeu o Python que ele iniciava e instala o plugin em outros perfis em uso (sozinho, só pelo catálogo de plugins do Hermes, pelo nome). Tudo vai para o histórico com o seu desfazer.
-
-Depois, olhe:
+## 4. Configure a Frota e os Seus Chats
 
 ```bash
-hermes -p <perfil> evolution          # o menu (no seu próprio terminal)
-hermes -p <perfil> evolution status   # uma página: o que pede atenção, o Índice de evolução, a saúde
+# Veja todos os perfis, memória do gateway e deriva pós-atualização numa tela só
+hermes -p default evolution fleet
+
+# Ligue o Modo Auto em todos os perfis (reversível com `fleet auto off`)
+hermes -p default evolution fleet auto on
+
+# Marque seu ID do Telegram / Discord / API para suas conversas diretas ensinarem e receberem todas as lições
+hermes -p default evolution owner
+hermes -p default evolution owner add 123456789
+
+# Agende relatórios sem agente e sem gastar tokens (cron `--no-agent` do Hermes)
+hermes -p default evolution fleet schedule --hour 8 --deliver telegram
+hermes -p default evolution schedule-digest --deliver telegram
 ```
 
-## 4. Deixe do seu jeito
+## 5. Decida pelo Terminal ou pelo Painel Web
 
-**Escolha um modo.** O Assistido (o padrão) só tira uma entrada repetida, idêntica, nos dois arquivos de memória; o Auto age sozinho no que é seguro e tem desfazer, em todos os perfis deste Hermes; o Manual só mede e propõe.
+- **Menu do terminal:** Rode `hermes -p <perfil> evolution` no seu próprio terminal para revisar lições pendentes (opção 1), propostas abertas (opção 2), configurações (opção 6), ambiente (opção 14) ou frota (opção 15).
+- **Painel web:** Abra a aba **Evolution** no Hermes Dashboard ou Hermes Desktop (exige login no painel para aprovar ou salvar ajustes; sem login fica somente leitura).
 
-```bash
-hermes -p <perfil> config set plugins.entries.hermes-atlas-evolution.settings.mode auto
-```
-
-**Diga quem é você nos chats.** A sua CLI, a TUI e o Desktop sempre contam como você. Para Telegram, Discord ou o servidor de API, marque o seu id de remetente ou um canal que seja só seu, para que as suas falhas ensinem e os seus chats recebam todas as lições:
-
-```bash
-hermes -p <perfil> evolution owner                     # cada canal com os remetentes
-hermes -p <perfil> evolution owner add 123456789       # imprime o comando `config set` que marca você
-```
-
-**Receba o resumo semanal no seu chat**, como tarefa agendada do Hermes, sem agente e sem tokens:
-
-```bash
-hermes -p <perfil> evolution schedule-digest --deliver telegram
-```
-
-## 5. Toda semana
-
-- **O Índice de evolução** no `status` (e na Visão geral do dashboard) diz se o agente está melhorando: uma nota de 0 a 100 com as partes e a tendência contra uma semana atrás; as partes mostram qual se mexeu.
-- **As propostas** esperam uma tecla: `hermes -p <perfil> evolution proposals list`, ou o menu. Aprovar uma que o plugin sabe aplicar roda o comando do próprio Hermes; recusar impede o Modo Auto de aplicá-la algum dia.
-- **As lições** que um modelo rascunhou esperam você: `hermes -p <perfil> evolution lessons review`.
-
-## 6. Atualizar e remover
-
-```bash
-hermes -p <perfil> evolution update --all      # o `plugins update` do próprio Hermes em todos os perfis, este primeiro
-hermes gateway restart                         # uma vez, para carregar o código novo
-```
-
-O plugin nunca se atualiza sozinho: código novo só vem do Hermes (`plugins update`, o "Atualizar todos" do Desktop e do dashboard, ou `plugins.auto_apply`). Uma cópia que o Hermes fixou com `--ref` só passa para o commit do perfil em que você roda o `evolution update` ([Atualização](upgrading.md)).
-
-Para tirar de um perfil: `hermes -p <perfil> plugins remove hermes-atlas-evolution`. Os dados ficam em `<pasta do perfil>/evolution/` até você apagar essa pasta.
-
-**Próximo:** [O ciclo de evolução](evolution-loop.md) explica como tudo funciona · [Solução de problemas](troubleshooting.md) quando algo parecer errado.
+Próximos passos: [Ciclo de Evolução e Referência](evolution-loop.md) · [Frota, Saúde e Servidor](maintenance.md)

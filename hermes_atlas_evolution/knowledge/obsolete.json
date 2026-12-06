@@ -1,6 +1,6 @@
 {
- "_about": "Plugins of the Hermes ecosystem that are archived, delisted, removed, missing or unmaintained (no commit for over 180 days), as verified on 2026-11-16 from the Hermes catalog, its git history and the GitHub API. superseded_by: what replaced it, when known.",
- "checked": "2026-11-16",
+  "_about": "Plugins of the Hermes ecosystem that are archived, delisted, removed, missing or unmaintained (no commit for over 180 days), verified from the Hermes catalog, its git history and repository metadata. superseded_by: what replaced it, when known.",
+  "checked": "2026-12-06",
  "plugins": {
   "tirith (Nous prototype)": {
    "repo": "https://github.com/NousResearch/hermes-plugin-tirith",

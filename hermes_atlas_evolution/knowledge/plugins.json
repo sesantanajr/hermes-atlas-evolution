@@ -1,5 +1,5 @@
 {
-  "_about": "What Atlas Evolution knows about well-known Hermes plugins beyond Hermes' own catalog. role: the job a plugin does; exclusive: only one plugin of a profile should do it; protect: never the one the plugin suggests turning off; transforms: tools whose results it changes. Verified against each plugin's source.",
+  "_about": "What Atlas Evolution knows about well-known Hermes plugins beyond Hermes' own catalog. role: the job a plugin does; exclusive: only one plugin of a profile should do it; protect: never the one the plugin suggests turning off; transforms: tools whose results it changes when static parsing is not needed. Verified against each plugin's source.",
   "plugins": {
     "security-guidance": {"role": "security", "protect": true, "transforms": ["write_file", "patch", "skill_manage"],
       "summary_en": "Bundled with Hermes: appends a security warning to file writes whose new content matches known-dangerous patterns (pickle.load, eval, verify=False, ...).",
@@ -7,7 +7,11 @@
     "rtk-rewrite": {"role": "terminal_rewrite", "exclusive": true,
       "summary_en": "Rewrites terminal commands through RTK so command output costs fewer tokens.",
       "summary_pt": "Reescreve os comandos do terminal pelo RTK para a saída dos comandos gastar menos tokens."},
+    "skill-retrieval": {"role": "skill_search",
+      "summary_en": "Indexes skills and retrieves the most relevant ones per turn so large skill libraries stay fast.",
+      "summary_pt": "Indexa as skills e busca as mais relevantes por turno para bibliotecas grandes de skills continuarem rápidas."},
     "hermes-atlas-evolution": {"role": "self", "protect": true,
-      "summary_en": "This plugin.", "summary_pt": "Este plugin."}
+      "summary_en": "This plugin: zero-conflict self-improvement, fleet health, post-update drift detection, and reversible care.",
+      "summary_pt": "Este plugin: automelhoria zero-conflito, saúde da frota, detecção de deriva pós-atualização e cuidado reversível."}
   }
 }

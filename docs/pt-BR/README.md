@@ -1,28 +1,27 @@
 # Documentação do Atlas Evolution
 
-[English](../en-US/README.md) · **Português (Brasil)** · [Voltar ao projeto](../../README.md#português-brasil)
+[English](../en-US/README.md) · **Português (Brasil)** · [Español](../es/README.md) · [README do Projeto](../../README.pt-BR.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki/Primeiros-Passos)
 
-O Atlas Evolution é um plugin do Hermes Agent que aprende com os erros do agente, mede se o agente está melhorando, mantém todos os perfis de um Hermes saudáveis e se repara sozinho. Estas páginas explicam como usá-lo e como ele funciona.
+Documentação enxuta, moderna e direta para o **Atlas Evolution `0.14.2`** (`hermes-atlas-evolution`) — automelhoria zero-conflito, observabilidade multiperfil da frota, detecção de deriva pós-atualização e cuidado reversível para o Hermes Agent.
 
-## Comece aqui
+![Visão Geral do painel na v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-overview-pt.png)
 
-| Página | Leia quando |
+## Comece por Aqui
+
+| Guia | Quando ler |
 |---|---|
-| [Primeiros passos](getting-started.md) | Você está instalando, ou quer saber o que ele faz na primeira hora e como deixá-lo do seu jeito. |
-| [Solução de problemas](troubleshooting.md) | Algo não parece certo: o gateway não sobe, um perfil está fixado, um comando é recusado, um número parece estranho. |
-| [Atualização](upgrading.md) | Você quer a versão mais nova em todos os perfis. |
+| [Primeiros Passos](getting-started.md) | Instalar num perfil ou na frota inteira, rodar a primeira passada, marcar quem é você nos chats e ligar o Modo Auto. |
+| [Atualização e Migração](upgrading.md) | Atualizar todos os perfis (`evolution update`, `install.sh`, commits fixados `--ref`, builds `+local`) e conferir novidades da `0.14.2`. |
+| [Solução de Problemas](troubleshooting.md) | Consulta rápida sintoma → causa → comando para reinício do gateway, commits fixados, painel somente leitura e Proteção do Hermes. |
 
-## Referência
+## Arquitetura e Referência
 
-| Página | O que cobre |
+| Guia | O que cobre |
 |---|---|
-| [O ciclo de evolução](evolution-loop.md) | Como uma falha vira lição e como a lição é medida, o refletor, as propostas, as ações automáticas, o Índice de evolução, o resumo, uso e custo, o menu do terminal, cada comando e cada configuração. |
-| [Manutenção](maintenance.md) | As checagens de saúde do próprio Hermes, o doctor diário, o reparo do gateway e a atualização do sistema operacional, passo a passo. |
-| [Integração com o Hermes](hermes-integration.md) | Os ganchos que ele registra, o painel do dashboard, a Proteção do Hermes, o que ele lê e grava, e o que foi verificado. |
+| [Ciclo de Evolução e Referência](evolution-loop.md) | Sinais, 14 padrões fixos, refletor em quarentena, medição estatística, Índice de Evolução justo (`0–100`), modos, todos os comandos e configurações. |
+| [Frota, Saúde e Servidor](maintenance.md) | Visão unificada da frota, memória do gateway vs. orçamento de cache, deriva pós-atualização (`overlay_pins`, stashes, vínculo `.git`), `hermes doctor` offline diário, reparo do gateway e `apt` no Debian/Ubuntu. |
+| [Integração com o Hermes e Zero-Conflito](hermes-integration.md) | Hooks registrados, orçamentos SQLite (`35 ms` / `250 ms ro`), cessão cooperativa em `transform_tool_result`, analisador AST por desfecho, painel web e Proteção do Hermes. |
 
-## Projeto
+## Governança e Histórico
 
-- [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki): guias de arquitetura e referência de compatibilidade zero-conflito.
-- [Mudanças](../../CHANGELOG.pt-BR.md): cada versão e o que mudou.
-- [SECURITY.md](../../SECURITY.md): o modelo de segurança e como relatar um problema.
-- [CONTRIBUTING.md](../../CONTRIBUTING.md): como propor uma mudança.
+- [CHANGELOG.pt-BR.md](../../CHANGELOG.pt-BR.md) · [SECURITY.md](../../SECURITY.md) · [CONTRIBUTING.md](../../CONTRIBUTING.md)

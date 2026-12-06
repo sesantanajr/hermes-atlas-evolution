@@ -1,100 +1,77 @@
-# Getting started
+# Getting Started
 
-**English** · [Português (Brasil)](../pt-BR/getting-started.md) · [Documentation home](README.md)
+**English** · [Português (Brasil)](../pt-BR/getting-started.md) · [Español](../es/getting-started.md) · [Docs Home](README.md)
 
-From nothing to a Hermes that learns from its mistakes, in about ten minutes.
+Go from zero to an observable, self-improving Hermes fleet in under five minutes.
 
-## 1. What you need
+## 1. Prerequisites
 
-- **Hermes Agent 0.23.1 or later**, with `hermes --version` working in your terminal.
-- `git` (Hermes uses it to install plugins).
-- Nothing else: the plugin uses Python's standard library only.
+- **Hermes Agent `>= 0.23.1`** (`hermes --version` working in your terminal; verified up to `0.23.6`).
+- `git` (used by Hermes' own plugin installer).
+- Zero Python packages to install — Atlas Evolution uses the Python `3.11–3.14` standard library only.
 
 ## 2. Install
 
-Hermes loads plugins **per profile**. Pick one of the ways below.
+Hermes loads plugins **per profile**. Add `-p <profile>` for named profiles (`default` is the root profile).
 
-**One profile, from the Hermes plugin catalog** (the reviewed version; for a named profile, add `-p <profile>`):
+### Option A — Single profile (Hermes Plugin Catalog)
 
 ```bash
 hermes plugins install hermes-atlas-evolution
 hermes plugins enable hermes-atlas-evolution
+
+# Named profile
 hermes -p work plugins install hermes-atlas-evolution
 hermes -p work plugins enable hermes-atlas-evolution
 ```
 
-**One profile, from GitHub** (it follows this repository instead of the catalog's reviewed pin):
+### Option B — Single profile (GitHub repository)
 
 ```bash
 hermes plugins install sesantanajr/hermes-atlas-evolution --enable
 hermes -p work plugins install sesantanajr/hermes-atlas-evolution --enable
 ```
 
-**Every profile at once**, with the installer:
+### Option C — Every profile at once (`install.sh`)
 
 ```bash
 git clone https://github.com/sesantanajr/hermes-atlas-evolution.git
-sh hermes-atlas-evolution/install.sh --install-missing                          # lists your profiles and asks which (Enter = all)
-sh hermes-atlas-evolution/install.sh --all --yes --install-missing              # every profile, from GitHub, no questions
-sh hermes-atlas-evolution/install.sh --all --yes --install-missing --catalog    # the same, from the Hermes plugin catalog
+sh hermes-atlas-evolution/install.sh --all --yes --install-missing             # from GitHub
+sh hermes-atlas-evolution/install.sh --all --yes --install-missing --catalog   # from the Hermes catalog
 ```
 
-The installer only runs Hermes' own commands: `plugins update hermes-atlas-evolution` where the plugin is, and, with `--install-missing`, `plugins install` where it is not yet (from GitHub, or by catalog name with `--catalog`). A copy pinned to a commit is left as it is, with the command that moves it. It also takes `--profiles default,work` and `--restart` (restart the gateway at the end, after checking that its service can start).
+`install.sh` runs only Hermes' own commands (`plugins update` where installed, `plugins install --enable` where missing), skips `--ref` pinned profiles with instructions, never reads `.env` or `auth.json`, and supports `--profiles a,b`, `--restart`, and `--version`.
 
-Installing loads the plugin into a running gateway: no restart is needed. The dashboard shows the **Evolution** tab once it reloads its plugins (restart the dashboard if the tab does not appear).
+## 3. What Happens in the First 10 Minutes
 
-## 3. The first hour
+1. **Hot load:** Installing loads the plugin into a running gateway immediately — no restart required.
+2. **14-day history replay:** Two minutes after load (or immediately via `hermes -p default evolution learn`), the first learning pass replays up to 14 days of local `state.db` sessions read-only so your **Evolution Index** and lessons do not start empty.
+3. **Fleet & offline doctor check:** The lead profile (`default`, or the first active profile with the plugin) scans plugins and skills across all profiles and runs Hermes' `hermes doctor` checks offline.
+4. **Safe default (`assist`):** Only exact word-for-word duplicates between `MEMORY.md` and `USER.md` are cleaned automatically (with a backup copy). Everything else waits as a proposal.
 
-Every command names the profile it is for: `hermes -p default evolution …` for the default profile, `hermes -p work evolution …` for `work`. Below, `<profile>` stands for yours.
+![Interactive 15-screen terminal menu in v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/terminal-menu-en.png)
 
-1. **Two minutes after loading**, the plugin's clock starts the first **learning pass** in the background. Want it now? Run `hermes -p <profile> evolution learn`.
-2. The first pass **replays up to 14 days** of the profile's history (sessions, tool calls, turns), so lessons and numbers do not start from zero.
-3. It reads **every profile** of this Hermes (plugins, skills, memory) and runs **Hermes' own doctor checks** offline.
-4. In **Assist mode** (the default) it only takes out an entry repeated, word for word, in both memory files, after keeping a copy of the file. Everything else becomes a proposal that waits for you. In **Auto mode**, which you turn on, it also applies what is safe and reversible: a skill the curator keeps rewriting locked, old tool versions freed, failed install folders moved to its trash, the gateway's service repaired when Hermes removed the Python it started, and the plugin installed in other profiles in use (by itself only from the Hermes plugin catalog, by name). Everything goes to the history with its undo.
-
-Then look at it:
+## 4. Configure Fleet & Ownership
 
 ```bash
-hermes -p <profile> evolution          # the menu (your own terminal)
-hermes -p <profile> evolution status   # one page: what needs attention, the Evolution index, health
+# Inspect every profile, gateway memory, and post-update drift in one view
+hermes -p default evolution fleet
+
+# Turn Auto mode on across every profile (reversible via `fleet auto off`)
+hermes -p default evolution fleet auto on
+
+# Mark your Telegram / Discord / API sender ID so your direct chats teach and receive all lessons
+hermes -p default evolution owner
+hermes -p default evolution owner add 123456789
+
+# Schedule token-free reports (Hermes `--no-agent` cron jobs)
+hermes -p default evolution fleet schedule --hour 8 --deliver telegram
+hermes -p default evolution schedule-digest --deliver telegram
 ```
 
-## 4. Make it yours
+## 5. Decide from Terminal or Dashboard
 
-**Choose a mode.** Assist (the default) only removes an entry repeated, identical, in both memory files; Auto acts by itself on what is safe and can be undone, in every profile of this Hermes; Manual only measures and proposes.
+- **Terminal menu:** Run `hermes -p <profile> evolution` in your own terminal to review waiting lessons (screen 1), open proposals (screen 2), settings (screen 6), environment (screen 14), or fleet (screen 15).
+- **Web dashboard:** Open the **Evolution** tab in Hermes Dashboard or Hermes Desktop (requires dashboard login to approve/change settings; read-only without login).
 
-```bash
-hermes -p <profile> config set plugins.entries.hermes-atlas-evolution.settings.mode auto
-```
-
-**Tell it who you are in chats.** Your CLI, TUI and Desktop always count as you. For Telegram, Discord or the API server, mark your sender id or a channel that is only yours, so your failures teach and your chats get every lesson:
-
-```bash
-hermes -p <profile> evolution owner                     # each channel with its senders
-hermes -p <profile> evolution owner add 123456789       # prints the `config set` command that marks you
-```
-
-**Get the weekly digest in your chat**, as a Hermes cron job with no agent and no tokens:
-
-```bash
-hermes -p <profile> evolution schedule-digest --deliver telegram
-```
-
-## 5. Every week
-
-- **The Evolution index** in `status` (and on the dashboard's Overview) says whether the agent is getting better: a score from 0 to 100 with its parts and its trend against a week ago; the parts show which one moved.
-- **Proposals** wait for one key: `hermes -p <profile> evolution proposals list`, or the menu. Approving one the plugin can apply runs Hermes' own command; rejecting it keeps the Auto mode from ever applying it.
-- **Lessons** a model drafted wait for you: `hermes -p <profile> evolution lessons review`.
-
-## 6. Update and remove
-
-```bash
-hermes -p <profile> evolution update --all      # Hermes' own `plugins update` in every profile, this one first
-hermes gateway restart                          # once, to load the new code
-```
-
-The plugin never updates itself: new code comes only from Hermes (`plugins update`, "Update all" in Desktop and the dashboard, or `plugins.auto_apply`). A copy Hermes pinned with `--ref` moves only to the commit of the profile you run `evolution update` in ([Updating](upgrading.md)).
-
-To remove it from a profile: `hermes -p <profile> plugins remove hermes-atlas-evolution`. Its data stays in `<profile home>/evolution/` until you delete that folder.
-
-**Next:** [The evolution loop](evolution-loop.md) explains how everything works · [Troubleshooting](troubleshooting.md) when something looks wrong.
+Next: [The Evolution Loop & Index](evolution-loop.md) · [Fleet, Health & Server Care](maintenance.md)

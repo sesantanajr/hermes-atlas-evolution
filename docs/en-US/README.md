@@ -1,28 +1,27 @@
-# Atlas Evolution documentation
+# Atlas Evolution Documentation
 
-**English** · [Português (Brasil)](../pt-BR/README.md) · [Back to the project](../../README.md)
+**English** · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Project README](../../README.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki)
 
-Atlas Evolution is a Hermes Agent plugin that learns from the agent's mistakes, measures whether the agent is getting better, keeps every profile of a Hermes healthy and repairs itself. These pages explain how to use it and how it works.
+Lean, practical documentation for **Atlas Evolution `0.14.2`** (`hermes-atlas-evolution`) — zero-conflict self-improvement, multi-profile fleet observability, post-update drift detection, and reversible care for Hermes Agent.
 
-## Start here
+![Dashboard Overview in v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/panel-overview-en.png)
 
-| Page | Read it when |
+## Start Here
+
+| Guide | When to read it |
 |---|---|
-| [Getting started](getting-started.md) | You are installing it, or want to know what it does in its first hour and how to make it yours. |
-| [Troubleshooting](troubleshooting.md) | Something does not look right: the gateway does not start, a profile is pinned, a command is refused, a number looks off. |
-| [Updating](upgrading.md) | You want the latest version in every profile. |
+| [Getting Started](getting-started.md) | Install in one profile or across a whole fleet, run the first pass, set up chat ownership, and enable Auto mode. |
+| [Updating & Migration](upgrading.md) | Roll out updates across profiles (`evolution update`, `install.sh`, `--ref` pins, `+local` patched builds) and review `0.14.2` changes. |
+| [Troubleshooting](troubleshooting.md) | Fast symptom → cause → command lookup for gateway restarts, pinned commits, read-only panels, and runtime guard vetoes. |
 
-## Reference
+## Architecture & Reference
 
-| Page | What it covers |
+| Guide | What it covers |
 |---|---|
-| [The evolution loop](evolution-loop.md) | How a failure becomes a lesson and how a lesson is measured, the reflector, proposals, automatic actions, the Evolution index, the digest, usage and cost, the terminal menu, every command and every setting. |
-| [Maintenance](maintenance.md) | Hermes' own health checks, its daily doctor, the gateway repair and the operating system's update, step by step. |
-| [Hermes integration](hermes-integration.md) | The hooks it registers, the dashboard panel, the runtime guard, what it reads and writes, and what was verified. |
+| [The Evolution Loop & Index](evolution-loop.md) | Signals, 14 built-in templates, quarantine reflector, statistical measurement, fair `0.14.2` Evolution Index (`0–100`), modes, every CLI command, and every setting. |
+| [Fleet, Health & Server Care](maintenance.md) | Fleet overview, gateway memory vs. cache budget, post-update drift (`overlay_pins`, stashes, provenance), daily offline `hermes doctor`, gateway systemd repair, and Debian/Ubuntu `apt` updates. |
+| [Hermes Integration & Zero-Conflict Design](hermes-integration.md) | Registered hooks, SQLite caller budgets (`35 ms` / `250 ms ro`), cooperative `transform_tool_result` deferral, outcome-aware AST scanner, dashboard security model, and runtime guard. |
 
-## Project
+## Governance & History
 
-- [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki): architecture guides and zero-conflict compatibility reference.
-- [CHANGELOG](../../CHANGELOG.md): every version and what changed.
-- [SECURITY.md](../../SECURITY.md): the security model and how to report a problem.
-- [CONTRIBUTING.md](../../CONTRIBUTING.md): how to propose a change.
+- [CHANGELOG.md](../../CHANGELOG.md) · [SECURITY.md](../../SECURITY.md) · [CONTRIBUTING.md](../../CONTRIBUTING.md)

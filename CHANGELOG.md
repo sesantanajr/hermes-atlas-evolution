@@ -1,6 +1,6 @@
 # Changelog
 
-*Em português: [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md).*
+*Other languages: [Português (Brasil)](CHANGELOG.pt-BR.md) · [Español](CHANGELOG.es.md).*
 
 ## 0.14.2
 

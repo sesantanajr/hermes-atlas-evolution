@@ -6,41 +6,42 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for the report. Security problems do not belong here: follow SECURITY.md instead.
-        Please remove conversation content, credentials and personal paths from anything you paste.
+        Thank you for the report. Security issues belong in private reporting — see `SECURITY.md`.
+        Please strip conversation text, credentials, and personal paths before pasting output.
+        *(You may write in English, Español, or Português do Brasil.)*
   - type: input
     id: plugin-version
     attributes:
       label: Plugin version
-      description: The `version` field of `plugin.yaml`.
-      placeholder: "0.13.0"
+      description: The `version` field of `plugin.yaml` (or `hermes evolution update --list`).
+      placeholder: "0.14.2"
     validations:
       required: true
   - type: input
     id: hermes-version
     attributes:
       label: Hermes Agent version
-      placeholder: "0.23.1"
+      placeholder: "0.23.6"
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: Operating system and Python version
-      placeholder: "Ubuntu 24.04, Python 3.12"
+      placeholder: "Ubuntu 24.04 LTS, Python 3.13"
     validations:
       required: true
   - type: dropdown
     id: runner
     attributes:
-      label: How was the command run?
+      label: Surface where it happened
       options:
-        - hermes -p <profile> evolution (plugin loaded in process)
-        - The terminal menu (hermes -p <profile> evolution with no command)
-        - The dashboard panel (the Evolution tab)
+        - hermes -p <profile> evolution (CLI command)
+        - Interactive terminal menu (hermes -p <profile> evolution)
+        - Dashboard panel (Evolution / Fleet tab)
         - python -m hermes_atlas_evolution (standalone runner)
-        - It happened by itself (a learning pass, Mode auto)
-        - It happened in a hook, tool or prompt section while the agent was working
+        - Background learning pass / Auto mode
+        - Runtime hook, prompt section, or tool hint during an agent turn
     validations:
       required: true
   - type: dropdown
@@ -48,24 +49,23 @@ body:
     attributes:
       label: Area
       options:
-        - Evolution loop (signals, lessons, skills by outcome, measurement, proposals, digest)
+        - Fleet view, Auto for all, gateway memory & post-update drift (overlay_pins, stashes, provenance)
+        - Zero-conflict plugin compatibility & static AST hook scanner
+        - Evolution loop (signals, lessons, Evolution index, verdicts, proposals, digest)
         - Reflector
-        - Mode auto (automatic actions, the gateway repair, the install by catalog name in other profiles)
-        - Updating (evolution update, install.sh)
-        - Runtime guard (a command vetoed, or one that should have been)
-        - Dashboard panel
-        - Terminal menu
-        - Language (English or Portuguese text)
-        - Maintenance and usage (Hermes health, the environment, the operating system, usage and cost)
-        - Installation or Hermes integration
-        - Documentation
+        - Auto mode actions, gateway service repair, or catalog install
+        - Updating (evolution update, install.sh, pinned --ref, +local builds)
+        - Runtime guard (command vetoed or missed)
+        - Dashboard panel or terminal menu
+        - Localization / documentation (English, Español, Português)
+        - Maintenance & OS care (offline hermes doctor, apt upgrade/repair, usage)
     validations:
       required: true
   - type: textarea
     id: what-happened
     attributes:
       label: What happened
-      description: The command you ran and what it printed. For a hook problem, the warning from the Hermes log.
+      description: Command run and output shown (or warning from Hermes' log).
       render: text
     validations:
       required: true
@@ -79,19 +79,19 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: The smallest sequence that shows the problem, ideally against an empty profile directory.
+      description: Minimal sequence to reproduce, ideally against a clean profile directory.
     validations:
       required: true
   - type: textarea
     id: settings
     attributes:
       label: Relevant settings
-      description: The parts of `<HERMES_HOME>/evolution/settings.json` and of `plugins.entries.hermes-atlas-evolution.settings` that matter, without identifiers such as sender IDs you prefer to keep private.
+      description: Relevant keys from `plugins.entries.hermes-atlas-evolution.settings` or `<HERMES_HOME>/evolution/settings.json` (redact private sender IDs).
       render: json
   - type: checkboxes
     id: checks
     attributes:
-      label: Checks
+      label: Privacy check
       options:
-        - label: I removed conversation content, credentials and personal paths from this report.
+        - label: I removed conversation content, credentials, and private paths from this report.
           required: true

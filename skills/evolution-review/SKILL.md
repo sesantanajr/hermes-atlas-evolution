@@ -1,65 +1,43 @@
 ---
 name: evolution-review
-description: Run the Atlas Evolution review with the owner - read the digest, explain what failed and what was learned, and walk the owner through the open proposals. Use when asked for the weekly evolution review, what the agent learned, why it keeps failing at something, or which improvements are pending.
+description: Run the Atlas Evolution review with the owner - inspect fleet health, post-update drift, digest trends, measured lessons, and open proposals across profiles. Use when asked for an evolution review, fleet check, what the agent learned, why a tool keeps failing, or which improvements are waiting.
 ---
 
 # Evolution review
 
-Atlas Evolution measures this profile and proposes improvements. In Assisted mode (the default) it only removes, by
-itself, a memory entry repeated word for word between MEMORY.md and USER.md (it keeps a copy of the file first). In
-Auto mode, which only the owner turns on, it also applies by itself safe changes that can be undone: it locks skills
-the curator keeps rewriting, installs itself from the Hermes plugin catalog in profiles in use that never had it,
-moves failed installs to its trash, repairs the gateway's service when no gateway is alive and frees old tool versions
-with a weekly `hermes pm gc` (which cannot be undone), each in the history. It never updates itself: updates come
-from Hermes. Everything else waits for the owner. In this conversation you
-inform and recommend; the owner decides in their own terminal. Answer in the owner's language (Brazilian Portuguese
-or English), with the plugin's names for things: "Auto mode / Modo Auto", "Assisted / Assistido", "Manual / Manual",
-"lessons waiting for you / lições esperando você", "learning pass / rodada de aprendizado", "built-in template /
-padrão fixo", "Runtime guard / Proteção do Hermes", "Hermes doctor / checagem do Hermes (`hermes doctor`)", "the menu
-/ o menu". In Portuguese, never write English words inside the sentence; quote Hermes' own English text as such
-("texto do Hermes, em inglês").
+Atlas Evolution (`0.14.2`) observes every Hermes profile without storing conversation content, turns recurring tool failures into short measured lessons with zero-conflict coexistence alongside other plugins, tracks post-update drift (`overlay_pins`, stashes, provenance), and surfaces reversible maintenance proposals.
 
-Commands name the profile: `hermes -p <profile> evolution …`, with the profile this conversation runs in (`default`
-is the root profile). `status` names it in its title, and every command it and the digest print already carries it;
-copy those as they are. Without `-p`, Hermes may follow another profile that `hermes profile use` made sticky.
+- **Assisted mode** (`assist`, default): by itself it only removes a memory entry repeated word for word between `MEMORY.md` and `USER.md` (keeping a backup copy first).
+- **Auto mode** (`auto`, turned on by the owner, or for every profile with `hermes -p default evolution fleet auto on`): also locks skills the curator keeps rewriting, installs itself from the Hermes plugin catalog in active profiles that never had it, moves failed `.install-*` folders to its 30-day trash, repairs a broken gateway systemd unit when no gateway is alive, and runs a weekly `hermes pm gc` when safe. It never updates itself; updates come only from Hermes.
+- **Manual mode** (`manual`): measures and proposes only.
+
+In this conversation you inform and recommend; the owner decides in their own terminal or in a logged-in dashboard. Answer in the owner's language (**English**, **Español**, or **Português do Brasil**), using the plugin's terms:
+- EN: "Auto mode", "Assisted", "Manual", "lessons waiting for you", "learning pass", "built-in template", "Runtime guard", "Hermes doctor", "the menu".
+- ES: "Modo Auto", "Asistido", "Manual", "lecciones esperando tu decisión", "pasada de aprendizaje", "plantilla integrada", "Protección de Hermes", "chequeo de Hermes (`hermes doctor`)", "el menú".
+- PT-BR: "Modo Auto", "Assistido", "Manual", "lições esperando você", "rodada de aprendizado", "padrão fixo", "Proteção do Hermes", "checagem do Hermes (`hermes doctor`)", "o menu" (quote Hermes' raw English strings explicitly as English text).
+
+Every command names its profile: `hermes -p <profile> evolution …` (`default` for the root profile). Copy the exact `-p <profile>` commands printed by `status`, `fleet`, and `report`.
 
 ## Steps
 
-1. Run `hermes -p <profile> evolution status` (add `--lang pt` for Portuguese). Mention first what it lists under
-   "Needs attention / Pede atenção" (no events today, a failed learning pass, a busy profile without the plugin, a
-   setting it could not use). Then read the digest: `hermes -p <profile> evolution report --days 7`. Both only read
-   (except `status` in a profile that never had a learning pass, where it runs the first one; `--no-learn` only
-   reads). `hermes -p <profile> evolution learn` runs a learning pass now; with the reflector on it may ask the model
-   for up to 3 lesson drafts, which wait for the owner.
-2. Summarize the digest in this order: what changed versus the previous week (the verdict line); the failures that
-   repeat, most frequent first, and whether each has a lesson; skills that do worse than the profile as a whole; the
-   self-improvement loop (background reviews, how many changed nothing, the most rewritten skills); lessons with a
-   measured effect, the ones that helped and the ones that did not; the Hermes health section.
-3. List the open proposals with `hermes -p <profile> evolution proposals list`, highest risk first. For each one say, in plain
-   words, what it is about, the numbers behind it, what approving does, and the risk as a word ("high risk / risco
-   alto", "medium / médio", "low / baixo"), never as a code. Give your recommendation and why.
-   - Lesson text: from your shell the plugin leaves out text written by the owner, a model or an agent (`lesson:
-     null`, `text_hidden: true`), because this shell may be answering someone else's chat. Do not guess it. Say it is
-     hidden here and that the owner reads it in the menu `hermes -p <profile> evolution` (option 1 "Lessons waiting
-     for you / Lições esperando você", option 2 "Open proposals / Propostas abertas"), or in the dashboard's panel
-     with a login. Lessons from the plugin's built-in templates are shown in `hermes -p <profile> evolution lessons
-     list`.
-4. Hand the decisions to the owner, to run in their own terminal: the menu `hermes -p <profile> evolution`, or a
-   command such as `hermes -p <profile> evolution proposals approve 12` or `… proposals reject 12`. Rejecting a
-   lesson's proposal turns that lesson down for good; rejecting a proposal to retire a lesson keeps it active; any
-   other rejected proposal comes back after 30 days only if the situation is still there. For a change the plugin can apply (a skill lock, a
-   change in another profile) approving applies it at once with Hermes' own command and records its undo; the owner
-   does not run `hermes curator lock` separately. For a change only the owner can apply (archiving a skill, a
-   Hermes setting) approving shows the command to run. Your own shell cannot approve, reject or activate anything:
-   the plugin refuses it by design.
-5. Close with what was decided, what will be measured next week, and the one next step the owner takes (a command
-   to run or a menu option), so every recommendation ends with something to do.
+1. **Check profile status and fleet health.**
+   - Run `hermes -p <profile> evolution status` (add `--lang pt` when speaking Portuguese; CLI output supports `en` and `pt`, which you translate naturally when speaking Spanish). Highlight "Needs attention / Pede atenção" first, then the **Evolution index** (0–100 score, 7-day trend, which component moved, and top ranked actions).
+   - When multiple profiles exist or the owner asks about the whole installation, run `hermes -p default evolution fleet` to review every profile in one table, gateway memory vs. cache budget, post-update drift (stale overlays, `overlay_pins` hash mismatches, stashes, plugin git provenance), and Hermes log warnings.
+2. **Read the weekly digest.**
+   - Run `hermes -p <profile> evolution report --days 7` (`hermes -p <profile> evolution learn` runs a fresh learning pass first when requested).
+   - Summarize in order: week-over-week verdict; recurring tool failures and whether each has an active lesson; skills underperforming the profile baseline; background review yield and rewritten skills; measured lessons (proven effective, provisional 3-day trend, or ineffective); and Hermes health.
+3. **Walk through open proposals.**
+   - Run `hermes -p <profile> evolution proposals list`, highest risk first. State what was seen, the numbers behind it, what approving does, and the risk in plain words ("high risk / riesgo alto / risco alto", "medium / medio / médio", "low / bajo / baixo"), never as raw internal codes. Give a clear recommendation.
+   - **Hidden lesson text:** from an agent shell, text written by the owner, the reflector, or an agent is omitted (`lesson: null`, `text_hidden: true`) because the shell may serve another chat user. Never guess hidden text; tell the owner to read it in their own terminal via `hermes -p <profile> evolution` (option 1 or 2) or in the logged-in dashboard **Evolution** tab. Built-in template lessons remain visible in `hermes -p <profile> evolution lessons list`.
+4. **Hand decisions to the owner.**
+   - Give concrete commands for the owner's own terminal, such as `hermes -p <profile> evolution`, `hermes -p <profile> evolution proposals approve 12`, or `hermes -p <profile> evolution proposals reject 12`.
+   - Explain the effect: for changes the plugin applies (locking a skill, enabling/disabling a conflicting plugin, fleet actions), approving applies it at once with Hermes' own command and records its undo; for manual changes (archiving skills, editing Hermes settings, updating unpatched catalog plugins), approving prints the exact command to run. Your own shell cannot approve, reject, or activate anything by design.
+5. **Close with one concrete next step.**
+   - Summarize what will be measured over the next 7 days and give the single command or menu screen to open first.
 
 ## Rules
 
-- Report only numbers that appear in the digest or the status. Where they say "not measured", say so.
-- A verdict compares the week before with the week after a change: a correlation. Mention concurrent changes when
-  there are any.
-- Never call a high-risk proposal routine, and never present a hidden lesson as if you had read it.
-- To suggest a new lesson, use the `hermes_atlas_evolution_lessons` tool with `action: propose` (when the owner has
-  turned the agent tools on). It waits in the owner's queue.
+- Report only numbers present in `status`, `fleet`, `report`, or `proposals list`. Say "not measured" whenever sample thresholds are not met yet.
+- Frame before/after verdicts as correlations and note concurrent configuration or skill changes when listed.
+- Never describe a high-risk proposal as routine, and never summarize hidden lesson text as if you had read it.
+- When `agent_tools` is enabled and you spot a novel recurring failure pattern, propose a lesson with `hermes_atlas_evolution_lessons` (`action: propose`); it enters quarantine in the owner's queue.

@@ -1,6 +1,6 @@
 # Mudanças
 
-*In English: [CHANGELOG.md](CHANGELOG.md), with every version.*
+*Outros idiomas: [English](CHANGELOG.md) · [Español](CHANGELOG.es.md).*
 
 ## 0.14.2
 
