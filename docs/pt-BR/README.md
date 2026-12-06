@@ -22,6 +22,7 @@ O Atlas Evolution é um plugin do Hermes Agent que aprende com os erros do agent
 
 ## Projeto
 
+- [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki): guias de arquitetura e referência de compatibilidade zero-conflito.
 - [Mudanças](../../CHANGELOG.pt-BR.md): cada versão e o que mudou.
 - [SECURITY.md](../../SECURITY.md): o modelo de segurança e como relatar um problema.
 - [CONTRIBUTING.md](../../CONTRIBUTING.md): como propor uma mudança.

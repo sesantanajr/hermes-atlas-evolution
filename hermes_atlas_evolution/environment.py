@@ -61,8 +61,11 @@ KINDS = ("plugin_removed", "plugin_transform_overlap", "plugin_transform_protect
          "plugin_duplicate", "plugin_unused", "plugin_leftover", "plugin_update", "plugin_obsolete", "self_missing",
          "self_off", "profile_idle", "skills_unused", "skills_duplicate", "skills_similar", "skills_shared",
          "doctor_cache", "doctor_checkpoints", "doctor_security", "doctor_issue")
-_TOOLISH = {"tool_name", "tool", "name", "function_name", "tool_id"}
+_TOOLISH = {"tool_name", "tool", "name", "function_name", "tool_id", "ferramenta", "nome_ferramenta"}
 _ARGSISH = {"args", "arguments", "tool_args", "tool_input", "params", "kwargs_args"}
+_STATUSISH = {"status", "env_status", "outcome"}
+_OK_STATUSES = frozenset({"ok", "success", "succeeded", "completed"})
+_ERR_STATUSES = frozenset({"error", "blocked", "failed", "failure", "cancelled", "timeout"})
 _PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")   # Hermes' own rule for a profile name (hermes_constants)
 _PLUGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _LEFTOVER = re.compile(r"\.install-[A-Za-z0-9_-]{1,64}")
@@ -770,6 +773,37 @@ def _constants(tree) -> dict[str, set[str]]:
     return found
 
 
+def _regex_constants(tree) -> dict[str, list]:
+    """Module-level `NAME = re.compile("...", flags)` bound to safe literal regexes `[pattern, flags]`."""
+    found: dict[str, list] = {}
+    flag_map = {"I": int(re.IGNORECASE), "IGNORECASE": int(re.IGNORECASE),
+                "M": int(re.MULTILINE), "MULTILINE": int(re.MULTILINE),
+                "S": int(re.DOTALL), "DOTALL": int(re.DOTALL)}
+    for node in tree.body:
+        targets, value = ([node.target], node.value) if isinstance(node, ast.AnnAssign) else (
+            (node.targets, node.value) if isinstance(node, ast.Assign) else ((), None))
+        if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "compile"
+                and isinstance(value.func.value, ast.Name) and value.func.value.id == "re" and value.args):
+            continue
+        pat = value.args[0]
+        if not (isinstance(pat, ast.Constant) and isinstance(pat.value, str) and 0 < len(pat.value) <= 4096):
+            continue
+        flags = 0
+        if len(value.args) >= 2:
+            flag_node = value.args[1]
+            attr = flag_node.attr if isinstance(flag_node, ast.Attribute) else (
+                flag_node.id if isinstance(flag_node, ast.Name) else "")
+            flags = flag_map.get(attr, 0)
+        try:
+            re.compile(pat.value, flags)
+        except re.error:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = [pat.value, flags]
+    return found
+
+
 def _literal_strings(value) -> set[str] | None:
     if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ("frozenset", "set", "tuple") \
             and value.args:
@@ -782,8 +816,37 @@ def _literal_strings(value) -> set[str] | None:
     return strings if strings and len(strings) == len(items) else None
 
 
-def _toolish(node) -> bool:
-    return isinstance(node, ast.Name) and node.id in _TOOLISH
+def _tool_vars_of(function) -> set[str]:
+    """Names in `function` holding the tool's name (parameters in `_TOOLISH` and local string aliases of them)."""
+    found = set(_TOOLISH)
+    for _ in range(2):
+        for node in ast.walk(function):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(sub, ast.Name) and sub.id in found for sub in ast.walk(node.value)):
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            found.add(target.id)
+    return found
+
+
+def _toolish(node, tool_vars: set[str] = _TOOLISH) -> bool:
+    if isinstance(node, ast.Name) and node.id in tool_vars:
+        return True
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("lower", "strip") \
+                and _toolish(node.func.value, tool_vars):
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args \
+                and isinstance(node.args[0], ast.Constant) and node.args[0].value in _TOOLISH:
+            return True
+        if isinstance(node.func, ast.Name) and node.func.id == "str" and node.args \
+                and _toolish(node.args[0], tool_vars):
+            return True
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and node.values \
+            and _toolish(node.values[0], tool_vars):
+        return True
+    return False
 
 
 def _strings_of(node, constants) -> set[str] | None:
@@ -794,18 +857,18 @@ def _strings_of(node, constants) -> set[str] | None:
     return _literal_strings(node)
 
 
-def _compare(node, constants) -> tuple[bool, set[str]] | None:
+def _compare(node, constants, tool_vars: set[str] = _TOOLISH) -> tuple[bool, set[str]] | None:
     """(positive, names) of a test on the tool's name: positive when the test is true for exactly those names
     (`==`, `in`, `.get()`), negative when it is true for every other name (`!=`, `not in`); None when it is no such
     test. `not <test>` flips it."""
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        inner = _compare(node.operand, constants)
+        inner = _compare(node.operand, constants, tool_vars)
         return None if inner is None else (not inner[0], inner[1])
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
         left, right, op = node.left, node.comparators[0], node.ops[0]
-        if _toolish(right) and not _toolish(left):
+        if _toolish(right, tool_vars) and not _toolish(left, tool_vars):
             left, right = right, left
-        if not _toolish(left):
+        if not _toolish(left, tool_vars):
             return None
         names = _strings_of(right, constants)
         if names is None:
@@ -817,20 +880,183 @@ def _compare(node, constants) -> tuple[bool, set[str]] | None:
     return None
 
 
-def _exits(body) -> bool:
-    """A branch that ends the callback with nothing changed: `return`, `return None` or `return False`. Returning a
-    name (`return result`) is a change: Hermes keeps the first string any callback returns, even the original one."""
+def _exits(body, *, allow_tuple_none: bool = False) -> bool:
+    """A branch that ends the callback with nothing changed: `return`, `return None` or `return False` (and in a
+    tuple-returning helper, `return None, 0`). Returning a name (`return result`) is a change: Hermes keeps the first
+    string any callback returns, even the original one."""
     if not body:
         return False
     last = body[-1]
-    return isinstance(last, ast.Return) and (
-        last.value is None or isinstance(last.value, ast.Constant) and last.value.value in (None, False))
+    if not isinstance(last, ast.Return):
+        return False
+    if last.value is None or isinstance(last.value, ast.Constant) and last.value.value in (None, False):
+        return True
+    if allow_tuple_none and isinstance(last.value, ast.Tuple) and last.value.elts:
+        first = last.value.elts[0]
+        return isinstance(first, ast.Constant) and first.value in (None, False)
+    return False
 
 
-def _scope(function, functions, constants, depth: int = 0) -> tuple[str, set[str]]:
-    """Which tools a hook callback can change: ("only", names), ("except", names) or ("any", set())."""
+def _predicate_matcher(function, constants: dict[str, set[str]], regexes: dict[str, list]) -> dict | None:
+    """When a boolean helper `fn(tool) -> bool` allows only exact names in `constants` and/or regexes in `regexes`
+    (with optional veto sets/regexes), return a JSON-serializable matcher `{"tools": [...], "allow_re": [...],
+    "veto_re": [...]}`; else None."""
+    seed = set(_TOOLISH)
+    fn_args = getattr(function, "args", None)
+    if fn_args is not None:
+        raw_params = [a.arg for a in (*fn_args.posonlyargs, *fn_args.args) if a.arg not in ("self", "cls")]
+        if raw_params:
+            seed.add(raw_params[0])
+    tool_vars = set(seed)
+    for _ in range(2):
+        for node in ast.walk(function):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(sub, ast.Name) and sub.id in tool_vars for sub in ast.walk(node.value)):
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            tool_vars.add(target.id)
+    exact_allow: set[str] = set()
+    allow_re: list[list] = []
+    veto_re: list[list] = []
+
+    def regex_hit(expr) -> list | None:
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "bool" and expr.args:
+            expr = expr.args[0]
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) \
+                and expr.func.attr in ("search", "match", "fullmatch") \
+                and isinstance(expr.func.value, ast.Name) and expr.func.value.id in regexes \
+                and expr.args and _toolish(expr.args[0], tool_vars):
+            return regexes[expr.func.value.id]
+        return None
+
+    for stmt in getattr(function, "body", ()):
+        if isinstance(stmt, ast.If):
+            if len(stmt.body) == 1 and isinstance(stmt.body[0], ast.Return) \
+                    and isinstance(stmt.body[0].value, ast.Constant):
+                ret_val = stmt.body[0].value.value
+                if ret_val is True:
+                    cmp = _compare(stmt.test, constants, tool_vars)
+                    hit = regex_hit(stmt.test)
+                    if cmp and cmp[0]:
+                        exact_allow |= cmp[1]
+                    elif hit:
+                        allow_re.append(hit)
+                    else:
+                        return None
+                elif ret_val is False:
+                    tests = stmt.test.values if isinstance(stmt.test, ast.BoolOp) and isinstance(stmt.test.op, ast.And) \
+                        else [stmt.test]
+                    for part in tests:
+                        hit = regex_hit(part)
+                        if hit:
+                            veto_re.append(hit)
+            else:
+                return None
+        elif isinstance(stmt, ast.Return):
+            if isinstance(stmt.value, ast.Constant) and stmt.value.value is False:
+                continue
+            hit = regex_hit(stmt.value)
+            cmp = _compare(stmt.value, constants, tool_vars)
+            if hit:
+                allow_re.append(hit)
+            elif cmp and cmp[0]:
+                exact_allow |= cmp[1]
+            else:
+                return None
+    if not exact_allow and not allow_re:
+        return None
+    return {"tools": sorted(exact_allow), "allow_re": allow_re, "veto_re": veto_re}
+
+
+def _merge_matchers(items: list[dict]) -> dict:
+    tools: set[str] = set()
+    allow_re: list[list] = []
+    veto_re: list[list] = []
+    for item in items:
+        tools.update(item.get("tools") or ())
+        for pat in item.get("allow_re") or ():
+            if pat not in allow_re:
+                allow_re.append(pat)
+        for pat in item.get("veto_re") or ():
+            if pat not in veto_re:
+                veto_re.append(pat)
+    # Only keep veto regexes shared by every regex-allowing branch so union stays sound
+    regex_branches = [item for item in items if item.get("allow_re")]
+    if len(regex_branches) > 1:
+        veto_re = [pat for pat in veto_re if all(pat in (b.get("veto_re") or ()) for b in regex_branches)]
+    return {"tools": sorted(tools), "allow_re": allow_re, "veto_re": veto_re}
+
+
+def _call_target(callee, functions: dict):
+    if isinstance(callee, ast.Name) and callee.id in functions:
+        return functions[callee.id]
+    if isinstance(callee, ast.Attribute) and callee.attr in functions:
+        return functions[callee.attr]
+    return None
+
+
+def _passes_tool_var(call_node: ast.Call, tool_vars: set[str]) -> bool:
+    return any(_toolish(arg, tool_vars) for arg in call_node.args) or any(
+        _toolish(kw.value, tool_vars) for kw in call_node.keywords)
+
+
+def _delegated_helpers(function, functions: dict, tool_vars: set[str]) -> list:
+    """When every non-None `return <var>` in `function` returns a local variable produced by a helper call receiving
+    `tool_vars`, return those helper AST functions; otherwise `[]`."""
+    assigned: dict[str, object] = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            target_fn = _call_target(node.value.func, functions)
+            if target_fn is not None and _passes_tool_var(node.value, tool_vars):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        assigned[tgt.id] = target_fn
+                    elif isinstance(tgt, ast.Tuple) and tgt.elts and isinstance(tgt.elts[0], ast.Name):
+                        assigned[tgt.elts[0].id] = target_fn
+    if not assigned:
+        return []
+    chosen = []
+    for node in ast.walk(function):
+        if isinstance(node, ast.Return):
+            if node.value is None or (isinstance(node.value, ast.Constant) and node.value.value in (None, False)):
+                continue
+            if isinstance(node.value, ast.Name) and node.value.id in assigned:
+                fn = assigned[node.value.id]
+                if fn not in chosen:
+                    chosen.append(fn)
+            else:
+                return []
+    return chosen
+
+
+def _scope_detail(function, functions, constants, regexes=None, depth: int = 0,
+                  *, helper: bool = False) -> tuple[str, set[str], dict | None]:
+    """(scope_kind, tool_names, optional_matcher) for a hook callback or helper."""
+    regexes = regexes or {}
+    tool_vars = _tool_vars_of(function)
+    if depth < 2:
+        delegated = _delegated_helpers(function, functions, tool_vars)
+        if len(delegated) >= 2 or (len(delegated) == 1 and delegated[0] is not function):
+            sub_details = [_scope_detail(fn, functions, constants, regexes, depth + 1, helper=True) for fn in delegated]
+            if all(kind == "only" for kind, _, _ in sub_details):
+                return "only", set().union(*(names for _, names, _ in sub_details)), None
+            matchers = []
+            for kind, names, sub_m in sub_details:
+                if kind == "only":
+                    matchers.append({"tools": sorted(names), "allow_re": [], "veto_re": []})
+                elif sub_m is not None:
+                    matchers.append(sub_m)
+                else:
+                    matchers = []
+                    break
+            if matchers:
+                return "any", set(), _merge_matchers(matchers)
+            if len(delegated) >= 2:   # union of several helpers where one acts on any tool acts on any tool
+                return "any", set(), None
     only: set[str] = set()
     excluded: set[str] = set()
+    predicates: list[dict] = []
     unknown = False
     for node in ast.walk(function):
         if isinstance(node, ast.If):
@@ -838,47 +1064,174 @@ def _scope(function, functions, constants, depth: int = 0) -> tuple[str, set[str
             joined = None
             if isinstance(node.test, ast.BoolOp):
                 tests, joined = node.test.values, type(node.test.op)
+            leaves = _exits(node.body, allow_tuple_none=helper)
             for test in tests:
-                found = _compare(test, constants)
-                if found is None:
-                    continue
-                positive, names = found
-                leaves = _exits(node.body)
-                if leaves:   # a guard: the callback stops for these names
-                    if joined is ast.And and len(tests) > 1:
-                        unknown = True   # it stops only when another condition holds too
+                found = _compare(test, constants, tool_vars)
+                if found is not None:
+                    positive, names = found
+                    if leaves:   # a guard: the callback stops for these names
+                        if joined is ast.And and len(tests) > 1:
+                            unknown = True   # it stops only when another condition holds too
+                        elif positive:
+                            excluded |= names
+                        else:
+                            only |= names
+                    elif joined is ast.Or and len(tests) > 1:
+                        unknown = True   # it acts when another condition holds too
                     elif positive:
-                        excluded |= names
-                    else:
                         only |= names
-                elif joined is ast.Or and len(tests) > 1:
-                    unknown = True   # it acts when another condition holds too
-                elif positive:
-                    only |= names
-                else:
-                    excluded |= names
+                    else:
+                        excluded |= names
+                elif leaves and joined in (None, ast.Or) and isinstance(test, ast.UnaryOp) \
+                        and isinstance(test.op, ast.Not) and isinstance(test.operand, ast.Call):
+                    pred_fn = _call_target(test.operand.func, functions)
+                    if pred_fn is not None and _passes_tool_var(test.operand, tool_vars):
+                        matcher = _predicate_matcher(pred_fn, constants, regexes)
+                        if matcher is not None:
+                            predicates.append(matcher)
         elif isinstance(node, ast.Call):
             callee = node.func
             if isinstance(callee, ast.Attribute) and callee.attr == "get" and isinstance(callee.value, ast.Name) \
-                    and callee.value.id in constants and node.args and _toolish(node.args[0]):
+                    and callee.value.id in constants and node.args and _toolish(node.args[0], tool_vars):
                 only |= constants[callee.value.id]
             elif depth < 2 and ((isinstance(callee, ast.Name) and callee.id in functions)
                                 or (isinstance(callee, ast.Attribute) and isinstance(callee.value, ast.Name)
                                     and callee.value.id in ("self", "cls") and callee.attr in functions)) \
-                    and any(_toolish(argument) for argument in node.args):
-                target_fn = functions[callee.id if isinstance(callee, ast.Name) else callee.attr]
-                kind, names = _scope(target_fn, functions, constants, depth + 1)
+                    and _passes_tool_var(node, tool_vars):
+                target_fn = _call_target(callee, functions)
+                kind, names, sub_m = _scope_detail(target_fn, functions, constants, regexes, depth + 1, helper=True)
                 if kind == "only":
                     only |= names
                 elif kind == "except":
                     excluded |= names
+                elif sub_m is not None:
+                    predicates.append(sub_m)
     if unknown or (only and excluded):
-        return "any", set()
+        return "any", set(), None
     if only:
-        return "only", only
+        return "only", only, None
+    if predicates:
+        return "any", set(), _merge_matchers(predicates)
     if excluded:
-        return "except", excluded
-    return "any", set()
+        return "except", excluded, None
+    return "any", set(), None
+
+
+def _scope(function, functions, constants, depth: int = 0) -> tuple[str, set[str]]:
+    """Which tools a hook callback can change: ("only", names), ("except", names) or ("any", set())."""
+    kind, names, _matcher = _scope_detail(function, functions, constants, None, depth)
+    return kind, names
+
+
+def _status_expr(node, status_vars: set[str]) -> bool:
+    if isinstance(node, ast.Name) and node.id in status_vars:
+        return True
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("lower", "strip") \
+                and _status_expr(node.func.value, status_vars):
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args \
+                and isinstance(node.args[0], ast.Constant) and node.args[0].value == "status":
+            return True
+        if isinstance(node.func, ast.Name) and node.func.id == "str" and node.args \
+                and _status_expr(node.args[0], status_vars):
+            return True
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and node.values \
+            and _status_expr(node.values[0], status_vars):
+        return True
+    return False
+
+
+def _outcomes(function, functions, constants, depth: int = 0, *, helper: bool = False) -> str:
+    """Whether a transform callback acts only on `"ok"` results, only on `"error"` results, or `"any"`."""
+    status_vars = set(_STATUSISH)
+    json_vars: set[str] = set()
+    for node in ast.walk(function):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if _status_expr(node.value, status_vars):
+                for tgt in targets:
+                    if isinstance(tgt, ast.Name):
+                        status_vars.add(tgt.id)
+            if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) \
+                    and node.value.func.attr == "loads" and isinstance(node.value.func.value, ast.Name) \
+                    and node.value.func.value.id == "json":
+                for tgt in targets:
+                    if isinstance(tgt, ast.Name):
+                        json_vars.add(tgt.id)
+    narrowed: set[str] = set()
+    for node in ast.walk(function):
+        if not isinstance(node, ast.If) or not _exits(node.body, allow_tuple_none=helper):
+            continue
+        tests: list = []
+        if isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.Or):
+            tests = list(node.test.values)
+        elif isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.And):
+            parts = node.test.values
+            # `if status and str(status).lower() not in STATUS_SUCESSO: return None`
+            rest = [p for p in parts if not (isinstance(p, ast.Name) and p.id in status_vars)]
+            if len(rest) == 1 and len(rest) < len(parts):
+                tests = rest
+            # `if isinstance(parsed, dict) and "error" in parsed and len(parsed) <= 2: return None`
+            for p in parts:
+                if isinstance(p, ast.Compare) and len(p.ops) == 1 and isinstance(p.ops[0], ast.In) \
+                        and isinstance(p.left, ast.Constant) and p.left.value == "error" \
+                        and isinstance(p.comparators[0], ast.Name) and p.comparators[0].id in json_vars:
+                    narrowed.add("ok")
+        else:
+            tests = [node.test]
+        for test in tests:
+            # Status comparison (`status not in OK_SET`, `payload.get("status") not in ("error", "blocked")`)
+            neg = False
+            cur = test
+            if isinstance(cur, ast.UnaryOp) and isinstance(cur.op, ast.Not):
+                neg, cur = True, cur.operand
+            if isinstance(cur, ast.Compare) and len(cur.ops) == 1:
+                left, right, op = cur.left, cur.comparators[0], cur.ops[0]
+                if _status_expr(left, status_vars):
+                    vals = {s.lower() for s in (_strings_of(right, constants) or set())}
+                    if vals:
+                        pos = isinstance(op, (ast.Eq, ast.In, ast.Is))
+                        if neg:
+                            pos = not pos
+                        if not pos and vals <= _OK_STATUSES:   # exits when not ok -> acts only on ok
+                            narrowed.add("ok")
+                        elif pos and vals <= _ERR_STATUSES:    # exits when error -> acts only on ok
+                            narrowed.add("ok")
+                        elif not pos and vals <= _ERR_STATUSES:  # exits when not error -> acts only on error
+                            narrowed.add("error")
+                        elif pos and vals <= _OK_STATUSES:     # exits when ok -> acts only on error
+                            narrowed.add("error")
+                # `payload.get("success") is not True` / `!= True` -> acts only on ok
+                if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "get" \
+                        and isinstance(left.func.value, ast.Name) and left.func.value.id in json_vars \
+                        and left.args and isinstance(left.args[0], ast.Constant) and left.args[0].value == "success" \
+                        and isinstance(right, ast.Constant) and right.value is True \
+                        and isinstance(op, (ast.IsNot, ast.NotEq)) and not neg:
+                    narrowed.add("ok")
+                # `"error" in parsed` -> acts only on ok
+                if isinstance(op, ast.In) and not neg and isinstance(left, ast.Constant) and left.value == "error" \
+                        and isinstance(right, ast.Name) and right.id in json_vars:
+                    narrowed.add("ok")
+            # `if parsed.get("error"): return None`
+            if not neg and isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute) \
+                    and cur.func.attr == "get" and isinstance(cur.func.value, ast.Name) \
+                    and cur.func.value.id in json_vars and cur.args \
+                    and isinstance(cur.args[0], ast.Constant) and cur.args[0].value == "error":
+                narrowed.add("ok")
+    if narrowed == {"ok"}:
+        return "ok"
+    if narrowed == {"error"}:
+        return "error"
+    if depth < 2 and not narrowed:
+        delegated = _delegated_helpers(function, functions, _tool_vars_of(function))
+        if delegated:
+            sub = {_outcomes(fn, functions, constants, depth + 1, helper=True) for fn in delegated}
+            if sub == {"ok"}:
+                return "ok"
+            if sub == {"error"}:
+                return "error"
+    return "any"
 
 
 def _params(function) -> set[str]:
@@ -1044,9 +1397,10 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
             skipped = True
             continue
     budget["left"] -= used
-    functions, constants = {}, {}
+    functions, constants, regexes = {}, {}, {}
     for tree in trees:
         constants.update(_constants(tree))
+        regexes.update(_regex_constants(tree))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions.setdefault(node.name, node)
@@ -1067,15 +1421,21 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
                 continue
             hook = argument.value
             function = _resolve_callback(callback, functions)
-            entry = hooks.setdefault(hook, {"scopes": [], "rewrites": False})
+            entry = hooks.setdefault(hook, {"scopes": [], "matchers": [], "outcomes": [], "rewrites": False})
             if function is None:
                 entry["scopes"].append(("unknown", set()))   # registered with a callback the source does not show
+                entry["outcomes"].append("any")
                 continue
             try:
-                entry["scopes"].append(_scope(function, functions, constants))
+                s_kind, s_names, s_matcher = _scope_detail(function, functions, constants, regexes)
+                entry["scopes"].append((s_kind, s_names))
+                if s_matcher is not None:
+                    entry["matchers"].append(s_matcher)
+                entry["outcomes"].append(_outcomes(function, functions, constants) if hook in FIRST_WINS else "any")
                 entry["rewrites"] = entry["rewrites"] or (hook == "pre_tool_call" and _rewrites_command(function))
             except RecursionError:
                 entry["scopes"].append(("unknown", set()))
+                entry["outcomes"].append("any")
     result = {}
     for hook, entry in hooks.items():
         kinds = {kind for kind, _names in entry["scopes"]}
@@ -1087,7 +1447,13 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
             scope, tools = "except", entry["scopes"][0][1]
         else:
             scope, tools = "any", set()
-        result[hook] = {"scope": scope, "tools": sorted(tools), "rewrites": entry["rewrites"]}
+        hook_info: dict = {"scope": scope, "tools": sorted(tools), "rewrites": entry["rewrites"]}
+        outcomes_set = set(entry["outcomes"])
+        if outcomes_set in ({"ok"}, {"error"}):
+            hook_info["outcomes"] = next(iter(outcomes_set))
+        if scope == "any" and entry["matchers"] and len(entry["matchers"]) == len(entry["scopes"]):
+            hook_info["matcher"] = _merge_matchers(entry["matchers"])
+        result[hook] = hook_info
     if skipped and not result:
         result = {"_unread": {"scope": "unknown", "tools": [], "rewrites": False}}
     memo[key] = result
@@ -1127,15 +1493,52 @@ def _remember_source(path: Path, stamp: bytes | None, text: str) -> tuple[str, i
 
 def _hooks_copy(result: dict) -> dict:
     """A remembered result handed out: the caller's to keep, the memo's never changed through it."""
-    return {hook: {**entry, "tools": list(entry.get("tools") or ())} for hook, entry in result.items()}
+    copied = {}
+    for hook, entry in result.items():
+        item = {**entry, "tools": list(entry.get("tools") or ())}
+        if isinstance(entry.get("matcher"), dict):
+            m = entry["matcher"]
+            item["matcher"] = {"tools": list(m.get("tools") or ()),
+                               "allow_re": [list(p) for p in m.get("allow_re") or ()],
+                               "veto_re": [list(p) for p in m.get("veto_re") or ()]}
+        copied[hook] = item
+    return copied
+
+
+def _matches_predicate(tool_name: str, matcher: dict) -> bool:
+    """Whether `tool_name` can pass a predicate `matcher` (`tools`, `allow_re`, `veto_re`)."""
+    folded = (tool_name or "").strip().lower()
+    if not folded:
+        return False
+    exact = {str(t).lower() for t in matcher.get("tools") or ()}
+    if folded in exact:
+        return True
+    base = folded.split("__")[-1] if "__" in folded else folded
+    for pat, flags in matcher.get("veto_re") or ():
+        try:
+            if re.search(pat, base, int(flags)) and base not in exact:
+                return False
+        except re.error:
+            pass
+    for pat, flags in matcher.get("allow_re") or ():
+        try:
+            if re.search(pat, base, int(flags)):
+                return True
+        except re.error:
+            return True
+    return False
 
 
 def overlap(first: dict | None, later: dict | None) -> tuple[str, list[str]]:
-    """Whether two transform callbacks can change the same tool: ("none", []), ("tools", names) or ("any", [])."""
+    """Whether two transform callbacks can change the same tool call: ("none", []), ("tools", names) or ("any", [])."""
     if not first or not later or "unknown" in (first.get("scope"), later.get("scope")):
         return "unknown", []
+    # Disjoint outcomes (`ok` vs `error`): one runs only on succeeding calls and the other only on failing/blocked ones
+    if {first.get("outcomes", "any"), later.get("outcomes", "any")} == {"ok", "error"}:
+        return "none", []
     a, b = first.get("scope"), later.get("scope")
     x, y = set(first.get("tools") or ()), set(later.get("tools") or ())
+    ma, mb = first.get("matcher"), later.get("matcher")
     if a == "only" and b == "only":
         shared = x & y
     elif a == "only" and b == "except":
@@ -1143,9 +1546,9 @@ def overlap(first: dict | None, later: dict | None) -> tuple[str, list[str]]:
     elif a == "except" and b == "only":
         shared = y - x
     elif a == "only":
-        shared = x
+        shared = {t for t in x if _matches_predicate(t, mb)} if isinstance(mb, dict) else x
     elif b == "only":
-        shared = y
+        shared = {t for t in y if _matches_predicate(t, ma)} if isinstance(ma, dict) else y
     else:
         return "any", []
     return ("tools", sorted(shared)) if shared else ("none", [])
@@ -1781,8 +2184,10 @@ def _self_drift(reading: dict, self_sha: str, *, already=()) -> list[dict]:
                 continue
             if self_sha and item.get("sha") == self_sha:
                 lead_version = lead_version or str(item.get("version") or "")
-            reason = "pinned" if item.get("pinned") else (
-                "self_skew" if self_sha and item.get("sha") and item["sha"] != self_sha else "")
+            same_commit = bool(self_sha and item.get("sha") == self_sha
+                               and (not item.get("pinned") or item.get("pinned") == self_sha))
+            reason = "" if same_commit else ("pinned" if item.get("pinned") else (
+                "self_skew" if self_sha and item.get("sha") and item["sha"] != self_sha else ""))
             if reason and row["profile"] not in already:
                 rows.append({"profile": row["profile"], "installed": item.get("version") or "?", "reason": reason,
                              "pinned": item.get("pinned") or "", "sha": (item.get("sha") or "")[:12]})
@@ -1812,7 +2217,9 @@ def findings(reading: dict, catalog: dict, known: dict, *, now: float | None = N
             if item["state"] == "active" and not item.get("bundled"):
                 copies.setdefault(item["sha"], set()).add(row["profile"])
         for item in row["plugins"]:
-            if item["state"] != "enabled" or item["origin"] != "profile":
+            if item["state"] != "enabled" or item["origin"] != "profile" or item.get("linked"):
+                continue
+            if "+" in str(item.get("version") or ""):   # local patched build (PEP 440 +local): never overwrite from catalog
                 continue
             entry = lookup(item, catalog)
             if entry and entry["version"] and item["version"] and entry["version"] != item["version"] \

@@ -18,7 +18,7 @@
 
 ## English
 
-[Documentation](docs/en-US/README.md) · [Changelog](CHANGELOG.md)
+[Documentation](docs/en-US/README.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki) · [Changelog](CHANGELOG.md)
 
 ### Why
 
@@ -251,7 +251,7 @@ Anything that widens what the plugin does or whom it trusts counts only from Her
 
 | | |
 |---|---|
-| **Hermes Agent** | 0.23.1 or later, tested on 0.23.1, 0.23.2 and 0.23.4 (one gateway serving 12 profiles, started by a launcher of its own); one plugin copy per profile; works with `plugins.isolation: host` (the runtime guard then stays off). Hermes' own install scan says `safe` on both (`plugin-guard-v12` of 0.23.1 and `plugin-guard-v15` of 0.23.2). |
+| **Hermes Agent** | 0.23.1 or later, tested on 0.23.1, 0.23.2, 0.23.4 and 0.23.6 (one gateway serving 11–12 profiles, started by a launcher of its own); one plugin copy per profile; zero-conflict coexistence with transform plugins (`ok` vs `error` disjointness and cooperative deferral); works with `plugins.isolation: host` (the runtime guard then stays off). Hermes' own install scan says `safe` on both (`plugin-guard-v12` of 0.23.1 and `plugin-guard-v15` of 0.23.2+). |
 | **Python** | 3.11 to 3.14, standard library only. The test suite runs in CI: Linux 3.11–3.14, macOS and Windows 3.13. |
 | **Systems** | Linux: everything, tested inside a gateway. macOS and Windows: everything except the operating system's update (apt) and the systemd repairs; not tested inside a gateway there. |
 | **Dashboard** | The **Evolution** tab of the Hermes dashboard and Hermes Desktop. |
@@ -268,16 +268,16 @@ Details: [SECURITY.md](SECURITY.md).
 
 ### Documentation
 
-[Documentation home](docs/en-US/README.md): [Getting started](docs/en-US/getting-started.md) · [The evolution loop](docs/en-US/evolution-loop.md) · [Maintenance](docs/en-US/maintenance.md) · [Hermes integration](docs/en-US/hermes-integration.md) · [Updating](docs/en-US/upgrading.md) · [Troubleshooting](docs/en-US/troubleshooting.md) · [Changelog](CHANGELOG.md)
+[Documentation home](docs/en-US/README.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki): [Getting started](docs/en-US/getting-started.md) · [The evolution loop](docs/en-US/evolution-loop.md) · [Maintenance](docs/en-US/maintenance.md) · [Hermes integration](docs/en-US/hermes-integration.md) · [Updating](docs/en-US/upgrading.md) · [Troubleshooting](docs/en-US/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
 ### What's new in 0.14.2
 
-Building on 0.14.0's fleet view and drift care, an audit of a live 11-profile VPS running 0.14.1 fixed hook latency, static scan false positives, index fairness and multi-profile rough edges:
+Building on 0.14.0's fleet view and drift care, an audit of a live 11-profile VPS running 0.14.1 on Hermes 0.23.6 eliminated plugin conflicts, hook latency, static scan false positives, index distortion and multi-profile rough edges:
 
-- **Fast, non-blocking hooks and prompt reads.** SQLite `busy_timeout` now honors each caller's budget (`35 ms` on hook observers, `250 ms` on prompt reads, `5 s` on normal commands), `playbook_section` opens read-only (`mode=ro`) and skips re-rendering across TTL expiry when active lessons have not changed, and 1-call cold CLI runs no longer skew gateway `p50`/`p95` or raise false `self_slow` warnings.
-- **Zero false `plugin_transform_unclear` proposals.** Static hook scanning now unwraps wrapper calls (`measured("transform_tool_result", plugin.with_lesson)`) and follows `self.<helper>(tool_name)` across class methods, replacing 21 false `unknown` transform warnings across profiles with accurate `plugin_hints_overlap` guidance.
+- **Zero-conflict cooperative runtime & deep AST compatibility.** `with_lesson` acts strictly on failing calls (`status in ("error", "blocked")`, never on `{"success": true}`) and, whenever an enabled plugin loaded after it also transforms non-`ok` results for that tool, **yields `transform_tool_result` (`return None`)** and delivers the hint additively via `pre_llm_call`. Static scanning (`environment.code_hooks`, `radar.plugins`) now unwraps wrapper calls, tracks outcome disjointness (`ok` vs `error`) and composes multi-helper tool sets and `re.compile` allow/veto predicates — eliminating 65 false overlap warnings across profiles while keeping genuine overlaps intact.
+- **Fast, non-blocking hooks and prompt reads.** SQLite `busy_timeout` honors each caller's budget (`35 ms` on hook observers, `250 ms` read-only `mode=ro` on prompt/hint reads, `5 s` on normal commands), `playbook_section` skips re-rendering across TTL expiry when active lessons have not changed, and 1-call cold CLI runs no longer skew gateway `p50`/`p95` or raise false `self_slow` warnings.
 - **Fairer Evolution index and clearer `not_found` lessons.** Active lessons shown for 3+ days that cut failure rates by half or more contribute provisional weight before reaching 3.0 expected failures, so a single unpreventable locked-resource error no longer zeroes out a working playbook.
-- **Plugin provenance drift & staggered schedules.** Surfaces `drift_plugin_provenance` from Hermes' `plugin-check` receipts (safe names only, verified on disk), staggers weekly digest cron minutes across named profiles, distinguishes `config unread` from `off` in standalone `fleet`, and guards cross-profile `config.yaml` reads in pooled scopes.
+- **Pinned commit alignment, `+local` build preservation & provenance drift.** Profiles pinned (`--ref`) to the lead's exact commit are recognized as current without re-install loops; local patched builds (`0.8.0+atlas.1`) are never overwritten from the catalog; `drift` surfaces `drift_plugin_provenance` from `plugin-check` receipts; weekly digest crons stagger minutes (`01`–`55`) on named profiles; `fleet` distinguishes `config unread` from `off`; and `_read_hermes_config` guards cross-profile reads in pooled scopes.
 - **Dashboard & localization upgrades.** `overlay_pins` editor in **Settings**, instant search/filter bars on **Lessons** and **Proposals**, `_italic_` Markdown rendering, separated user vs. bundled plugin counts, `-p <profile>` on named-profile commands, and cleaner Brazilian Portuguese plurals.
 
 Every change: [Changelog](CHANGELOG.md).
@@ -298,7 +298,7 @@ Created by **Sérgio Sant'Ana Júnior** · [LinkedIn](https://www.linkedin.com/i
 
 ## Português (Brasil)
 
-[Documentação](docs/pt-BR/README.md) · [Mudanças](CHANGELOG.pt-BR.md)
+[Documentação](docs/pt-BR/README.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki) · [Mudanças](CHANGELOG.pt-BR.md)
 
 ### Por quê
 
@@ -531,7 +531,7 @@ O que amplia o que o plugin faz ou em quem ele confia só vale pela configuraç�
 
 | | |
 |---|---|
-| **Hermes Agent** | 0.23.1 ou superior, testado na 0.23.1, na 0.23.2 e na 0.23.4 (um gateway servindo 12 perfis, iniciado por um lançador próprio); uma cópia do plugin por perfil; funciona com `plugins.isolation: host` (a Proteção do Hermes fica desligada nesse caso). A varredura de instalação do próprio Hermes diz `safe` nas duas (`plugin-guard-v12` da 0.23.1 e `plugin-guard-v15` da 0.23.2). |
+| **Hermes Agent** | 0.23.1 ou superior, testado na 0.23.1, na 0.23.2, na 0.23.4 e na 0.23.6 (um gateway servindo 11–12 perfis, iniciado por um lançador próprio); uma cópia do plugin por perfil; coexistência zero-conflito com plugins de transformação (desfechos `ok` vs `error` disjuntos e cessão cooperativa); funciona com `plugins.isolation: host` (a Proteção do Hermes fica desligada nesse caso). A varredura de instalação do próprio Hermes diz `safe` nas duas (`plugin-guard-v12` da 0.23.1 e `plugin-guard-v15` da 0.23.2+). |
 | **Python** | 3.11 a 3.14, só a biblioteca padrão. A suíte de testes roda no CI: Linux 3.11–3.14, macOS e Windows 3.13. |
 | **Sistemas** | Linux: tudo, testado dentro de um gateway. macOS e Windows: tudo, menos a atualização do sistema operacional (apt) e os reparos do systemd; não testado dentro de um gateway nesses sistemas. |
 | **Dashboard** | A aba **Evolution** do dashboard do Hermes e do Hermes Desktop. |
@@ -548,16 +548,16 @@ Detalhes: [SECURITY.md](SECURITY.md).
 
 ### Documentação
 
-[Início da documentação](docs/pt-BR/README.md): [Primeiros passos](docs/pt-BR/getting-started.md) · [O ciclo de evolução](docs/pt-BR/evolution-loop.md) · [Manutenção](docs/pt-BR/maintenance.md) · [Integração com o Hermes](docs/pt-BR/hermes-integration.md) · [Atualização](docs/pt-BR/upgrading.md) · [Solução de problemas](docs/pt-BR/troubleshooting.md) · [Mudanças](CHANGELOG.pt-BR.md)
+[Início da documentação](docs/pt-BR/README.md) · [Wiki](https://github.com/sesantanajr/hermes-atlas-evolution/wiki): [Primeiros passos](docs/pt-BR/getting-started.md) · [O ciclo de evolução](docs/pt-BR/evolution-loop.md) · [Manutenção](docs/pt-BR/maintenance.md) · [Integração com o Hermes](docs/pt-BR/hermes-integration.md) · [Atualização](docs/pt-BR/upgrading.md) · [Solução de problemas](docs/pt-BR/troubleshooting.md) · [Mudanças](CHANGELOG.pt-BR.md)
 
 ### Novidades da 0.14.2
 
-Sobre a base de frota e deriva da 0.14.0, uma auditoria numa VPS real com 11 perfis rodando a 0.14.1 eliminou gargalos de latência nos ganchos, falsos positivos na análise estática, distorções no índice e arestas no uso multiperfil:
+Sobre a base de frota e deriva da 0.14.0, uma auditoria numa VPS real com 11 perfis rodando a 0.14.1 no Hermes 0.23.6 eliminou conflitos entre plugins, gargalos de latência nos ganchos, falsos positivos na análise estática, distorções no índice e arestas no uso multiperfil:
 
-- **Ganchos e leitura de prompt rápidos e sem bloqueio.** O `busy_timeout` do SQLite agora respeita o orçamento de cada chamador (`35 ms` nos observadores de ganchos, `250 ms` no prompt, `5 s` nos comandos normais), o `playbook_section` abre em modo somente-leitura (`mode=ro`) e evita recalcular consultas quando as lições ativas não mudaram, e chamadas frias avulsas na CLI não distorcem mais o `p50`/`p95` do gateway nem disparam avisos falsos de `self_slow`.
-- **Fim dos falsos avisos `plugin_transform_unclear`.** A varredura estática de plugins desembrulha chamadas como `measured("transform_tool_result", plugin.with_lesson)` e segue métodos `self.<auxiliar>(tool_name)`, trocando 21 propostas falsas de `unknown` pela orientação exata de `plugin_hints_overlap`.
+- **Coexistência zero-conflito em tempo de execução e análise estática profunda.** O `with_lesson` atua estritamente em falhas (`status in ("error", "blocked")`, nunca em `{"success": true}`) e, quando algum plugin carregado depois dele também transforma falhas daquela ferramenta, **cede o `transform_tool_result` (`return None`)** e entrega a dica de forma aditiva via `pre_llm_call`. A varredura estática (`environment.code_hooks`, `radar.plugins`) agora desembrulha wrappers, separa desfechos disjuntos (`ok` vs `error`) e compõe múltiplos helpers e predicados `re.compile` de permissão/veto — eliminando 65 avisos falsos de sobreposição nos perfis e mantendo apenas sobreposições reais.
+- **Ganchos e leitura de prompt rápidos e sem bloqueio.** O `busy_timeout` do SQLite respeita o orçamento de cada chamador (`35 ms` nos observadores de ganchos, `250 ms` `mode=ro` no prompt e nas dicas, `5 s` nos comandos normais), o `playbook_section` evita recalcular subconsultas quando as lições ativas não mudaram, e chamadas frias avulsas na CLI não distorcem mais o `p50`/`p95` do gateway nem disparam avisos falsos de `self_slow`.
 - **Índice de evolução mais justo e modelo `not_found` mais claro.** Lições ativas lidas há 3+ dias que reduziram a taxa de falha pela metade ou mais entram com peso provisório antes de atingir 3,0 falhas esperadas, impedindo que uma única falha inevitável de recurso travado zere um manual inteiro que está funcionando.
-- **Deriva de origem de plugins e agendamentos escalonados.** Detecta `drift_plugin_provenance` nos recibos `plugin-check` do Hermes (só nomes seguros, conferidos no disco), espalha os minutos do cron semanal em perfis nomeados, diferencia `config não lida` de `desligado` no `fleet` avulso e protege leituras de `config.yaml` entre perfis em escopos fixos.
+- **Alinhamento de commits fixados, preservação de builds `+local` e deriva de origem.** Perfis fixados (`--ref`) no mesmo commit do perfil principal não geram mais loops de atualização; builds locais com patch (`0.8.0+atlas.1`) nunca são sobrescritos pelo catálogo; `drift` detecta `drift_plugin_provenance` nos recibos `plugin-check`; os crons semanais espalham os minutos (`01`–`55`) nos perfis nomeados; `fleet` diferencia `config não lida` de `desligado`; e `_read_hermes_config` protege leituras entre perfis em escopos fixos.
 - **Painel web e português refinados.** Editor de `overlay_pins` em **Configurações**, busca instantânea em **Lições** e **Propostas**, suporte a `_itálico_`, contagem separada de plugins integrados do Hermes, `-p <perfil>` nos comandos de perfis nomeados e plurais revisados em português.
 
 Cada mudança: [Mudanças](CHANGELOG.pt-BR.md).

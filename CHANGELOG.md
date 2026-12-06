@@ -22,11 +22,22 @@ dashboard and Portuguese localization rough edges.
     subqueries.
   - `selfcost.summary` now weights `p50_ms` by call volume and prevents 1-call cold CLI invocations from overriding a
     warm gateway's `p50`/`p95` or raising false `self_slow` alerts.
-- **Wrapped hook callbacks and `self.<method>` helpers in static plugin scans (`environment.py`).**
-  - `code_hooks` now unwraps wrapper calls such as `measured("transform_tool_result", plugin.with_lesson)` (while
-    leaving zero-argument factory calls `make()` unresolved) and follows `self.<helper>(tool_name)` inside `_scope`.
-    Previously the plugin marked its own `transform_tool_result` hook as `unknown`, opening false
-    `plugin_transform_unclear` proposals instead of actionable `plugin_hints_overlap` guidance.
+- **Zero-conflict cooperative `tool_hints` runtime and deep AST compatibility (`integration.py`, `hints.py`, `environment.py`, `radar.py`).**
+  - `code_hooks` now unwraps wrapper calls (`measured("transform_tool_result", plugin.with_lesson)`), tracks outcome
+    disjointness (`outcomes: "ok" | "error"` from `status` checks, `payload.get("success") is not True`, and
+    `{"error": ...}` guards), follows `self.<helper>(tool_name)` and local tool aliases, and composes multi-helper tool
+    sets with `re.compile` allow/veto predicates. `overlap()` and `radar.plugins()` no longer report false conflicts
+    between error-only hints and success-only plugins (`atlas-jev-research`, `atlas-token-cache`, `security-guidance`)
+    or between read-only caches and file-write scanners.
+  - At runtime, `hints.attach` refuses `{"success": true}` envelopes, `HintIndex._refresh` uses a fast `250 ms`
+    read-only connection, and `with_lesson` yields `transform_tool_result` (`return None`) whenever a later-loaded
+    plugin also transforms non-`ok` results for that tool, delivering the lesson hint additively on the next
+    `pre_llm_call` turn instead.
+- **Pinned commit alignment and `+local` patched build preservation (`environment.py`).**
+  - `_self_drift` now recognizes profiles pinned (`--ref`) to the lead profile's exact commit (`sha == self_sha`) as
+    current instead of re-proposing the same `--force --ref` reinstall indefinitely.
+  - Catalog update checks skip plugins carrying a SemVer / PEP 440 local build label (`+` in version, e.g.
+    `0.8.0+atlas.1`) or symlinked checkouts so custom local patches are never overwritten.
 - **Fairer Evolution index `lessons` score and clearer `not_found` lesson template (`evolution_index.py`, `lessons.py`).**
   - Active lessons not yet formally judged (`verdict IS NULL`) that have been shown to the agent for at least 3 days
     and cut their failure rate by half or more now contribute half weight to the `lessons` subscore (capped at `85`

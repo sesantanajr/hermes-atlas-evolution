@@ -187,11 +187,12 @@ class _Plugin:
     Every callback fails open. A storage problem is logged once per kind and the turn goes on; a callback
     whose return value Hermes uses (a transform, the prompt section, a notice) returns None or "" on any doubt."""
 
-    def __init__(self, home: Path, config: dict, evolution: dict):
+    def __init__(self, home: Path, config: dict, evolution: dict, runtime_config: dict | None = None):
         from .hints import HintIndex
         from .signals import FeedbackSensor, TurnTracker
 
         self.home, self.config, self.evolution = home, config, evolution
+        self.runtime_config = runtime_config if isinstance(runtime_config, dict) else {}
         self.advice = config.get("agent_advice") is True
         self.research = ResearchTracker(home)
         self.turns = TurnTracker(home, slow_ms=evolution["slow_turn_seconds"] * 1000)
@@ -218,6 +219,8 @@ class _Plugin:
         self.prompted: OrderedDict[str, bool] = OrderedDict()
         self.given: OrderedDict[str, None] = OrderedDict()       # chat sessions that got the owner's lessons
         self.strangers: OrderedDict[str, None] = OrderedDict()   # chat sessions where someone else wrote
+        self._deferred_hints: OrderedDict[str, list[str]] = OrderedDict()   # hints yielded to a later transform plugin
+        self._later_transforms: tuple[object, list[dict]] = (None, [])   # (settings stamp, later error/any transforms)
         self.last_local: OrderedDict[str, str] = OrderedDict()   # local surface (cli, tui...) -> its latest session
         self.emit = None   # Hermes' event bus for this plugin (ctx.emit), when the host has one
         self._spikes_told: tuple[str, frozenset] = ("", frozenset())   # (UTC day, signatures) emitted today
@@ -303,6 +306,8 @@ class _Plugin:
                     self.children.popitem(last=False)
             if old in self.strangers:   # the same conversation: someone else still wrote in it
                 _keep(self.strangers, new)
+            if old in self._deferred_hints and new not in self._deferred_hints:
+                self._deferred_hints[new] = self._deferred_hints.pop(old)
 
     def session_reset(self, **payload):
         """on_session_reset: /new or /reset ended a session. Its session_id is the new one; the gateway names the one
@@ -335,7 +340,8 @@ class _Plugin:
                 return None
             with self.recent_lock:
                 for session in gone:
-                    for kept in (self.sessions, self.children, self.counted, self.prompted, self.given, self.strangers):
+                    for kept in (self.sessions, self.children, self.counted, self.prompted, self.given, self.strangers,
+                                 self._deferred_hints):
                         kept.pop(session, None)
             self.turns.forget_sessions(gone)
             sensor = self.sensor
@@ -497,7 +503,26 @@ class _Plugin:
                 tracker.start(payload)
             except Exception:
                 pass
-        return self._owner_context(payload.get("session_id"), owner)
+        owner_ctx = self._owner_context(payload.get("session_id"), owner)
+        deferred = self._pop_deferred_hints(payload.get("session_id"))
+        if owner_ctx and deferred:
+            return {"context": f"{owner_ctx['context']}\n\n{deferred}"}
+        if deferred:
+            return {"context": deferred}
+        return owner_ctx
+
+    def _pop_deferred_hints(self, session) -> str:
+        """Deliver hints that yielded `transform_tool_result` to a later plugin via additive `pre_llm_call`."""
+        if not isinstance(session, str) or not session or self.evolution["lessons"] == "off":
+            return ""
+        with self.recent_lock:
+            queued = self._deferred_hints.pop(session, None)
+        if not queued:
+            return ""
+        from . import lessons as playbook
+
+        label = playbook.HINT_LABEL.get(self.lang, playbook.HINT_LABEL["en"])
+        return "\n".join(f"[{label}] {sentence}" for sentence in queued[:3])
 
     def _owner_context(self, session, owner):
         """The lessons a chat's prompt left out, once per chat session, as this turn's context, when its sender
@@ -611,6 +636,7 @@ class _Plugin:
             if runtime is None:   # unreadable right now (or no YAML parser): try again at the next change
                 return False
             self._settings_stamp = stamp
+            self.runtime_config = runtime if isinstance(runtime, dict) else {}
             from .evolve import options
 
             config, problems = safe_settings(self.home, runtime)
@@ -720,26 +746,72 @@ class _Plugin:
 
     # ── what reaches the agent and the owner ─────────────────────────────────────────────────────────
 
+    def _yields_to_later_transform(self, tool_name: str) -> bool:
+        """True when an enabled plugin loaded after this one in `self.home` transforms non-success results for
+        `tool_name`. Cached per settings stamp so tool calls spend 0 ms after the first check."""
+        try:
+            stamp = self._settings_stamp
+            cached_stamp, specs = self._later_transforms
+            if cached_stamp != stamp:
+                from .ecosystem import hermes_source
+                from .environment import PLUGIN_ID, _plugin_lists, _plugins_of, _read_config, load_order
+
+                runtime_cfg = self.runtime_config if self.runtime_config else _read_config(self.home)
+                enabled, disabled = _plugin_lists(runtime_cfg)
+                source = hermes_source()
+                bundled = source / "plugins" if source is not None else None
+                plugins, _ = _plugins_of(self.home, enabled, disabled, bundled, now=time.time(),
+                                         budget={"left": 8 * 1024 * 1024})
+                ordered = load_order([item for item in plugins if item["state"] == "enabled"])
+                names = [item["name"] for item in ordered]
+                specs = []
+                if PLUGIN_ID in names:
+                    for item in ordered[names.index(PLUGIN_ID) + 1:]:
+                        hook = (item.get("hooks") or {}).get("transform_tool_result")
+                        if isinstance(hook, dict) and hook.get("outcomes", "any") != "ok":
+                            specs.append(hook)
+                self._later_transforms = (stamp, specs)
+            if not specs:
+                return False
+            from .environment import overlap
+
+            probe = {"scope": "only", "tools": [tool_name or ""], "outcomes": "error"}
+            return any(overlap( probe, spec )[0] != "none" for spec in specs)
+        except Exception:
+            return False
+
     def with_lesson(self, **payload):
-        """Add the matching lesson to a failing tool result. Any doubt leaves the result untouched."""
+        """Add the matching lesson to a failing tool result. Any doubt leaves the result untouched; when a later plugin
+        also transforms failing results for this tool, yield `transform_tool_result` and queue for `pre_llm_call`."""
         from .hints import attach
         from .signals import classify
 
         try:
             if not self.evolution["tool_hints"] or self.evolution["lessons"] == "off" or \
                     payload.get("status") not in ("error", "blocked"):
-                return None   # off by default: the first string of all plugins wins, so a hint discards theirs
+                return None   # off by default: never touch succeeding results
             call, session = payload.get("tool_call_id"), payload.get("session_id")
             if not isinstance(session, str) or not session.strip():
                 return None   # without a session there is no "once per session"
             with self.recent_lock:
                 failure = self.recent.pop(call, None) if isinstance(call, str) and call else None
-            failure = failure or classify(payload.get("tool_name"), payload.get("status"), payload.get("error_message"),
+            tool_name = payload.get("tool_name")
+            failure = failure or classify(tool_name, payload.get("status"), payload.get("error_message"),
                                           payload.get("result"), payload.get("args"))
             if not failure:
                 return None
             entry = self.hints.lookup(failure["signature"], session, templates_only=not self.served_owner(session))
             if entry is None:
+                return None
+            if self._yields_to_later_transform(str(tool_name or "")):
+                with self.recent_lock:
+                    bucket = self._deferred_hints.setdefault(session, [])
+                    if entry[1] not in bucket and len(bucket) < 6:
+                        bucket.append(entry[1])
+                    self._deferred_hints.move_to_end(session)
+                    while len(self._deferred_hints) > 256:
+                        self._deferred_hints.popitem(last=False)
+                self.hints.count(entry[0])
                 return None
             changed = attach(payload.get("result"), entry[1], self.lang)
             if changed is not None:
@@ -1060,7 +1132,7 @@ def register(ctx):
     if problems:
         getLogger(__name__).warning("Atlas Evolution ignored invalid settings (%s); lessons=%s until they are fixed",
                                     ", ".join(problems), evolution["lessons"])
-    plugin = _Plugin(home, config, evolution)
+    plugin = _Plugin(home, config, evolution, runtime_config)
     plugin.reflect = _reflector(ctx, evolution)
     # Loaded with the reflector off where the host has auxiliary tasks: switched on, it works after the next load.
     plugin.reflector_possible = not evolution["reflector"] and callable(getattr(ctx, "register_auxiliary_task", None))

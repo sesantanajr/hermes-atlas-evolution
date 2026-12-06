@@ -22,11 +22,22 @@ origem de plugins nos recibos `plugin-check` sem aviso, e ajustes de interface e
     subconsultas.
   - O `selfcost.summary` agora pondera o `p50_ms` pelo volume de chamadas e impede que execuções avulsas de 1 chamada
     na CLI distorçam o `p50`/`p95` do gateway quente ou disparem alertas falsos de `self_slow`.
-- **Callbacks embrulhados e métodos `self.<método>` na análise estática de plugins (`environment.py`).**
-  - O `code_hooks` agora desembrulha chamadas como `measured("transform_tool_result", plugin.with_lesson)` (mantendo
-    fábricas sem argumentos como `make()` como desconhecidas) e segue `self.<auxiliar>(tool_name)` em `_scope`. Antes,
-    o próprio plugin marcava seu `transform_tool_result` como `unknown`, abrindo avisos falsos de
-    `plugin_transform_unclear` em vez da orientação exata de `plugin_hints_overlap`.
+- **Coexistência zero-conflito em `tool_hints` e análise estática profunda por AST (`integration.py`, `hints.py`, `environment.py`, `radar.py`).**
+  - `code_hooks` agora desembrulha chamadas wrapper (`measured("transform_tool_result", plugin.with_lesson)`), detecta
+    desfechos disjuntos (`outcomes: "ok" | "error"` por checagens de `status`, `payload.get("success") is not True` e
+    descarte de `{"error": ...}`), segue `self.<auxiliar>(tool_name)` e aliases locais, e compõe múltiplos helpers com
+    predicados `re.compile` de permissão/veto. `overlap()` e `radar.plugins()` deixam de acusar conflitos falsos entre
+    dicas só de erro e plugins só de sucesso (`atlas-jev-research`, `atlas-token-cache`, `security-guidance`) ou entre
+    caches somente-leitura e guardiões de escrita.
+  - Em tempo de execução, `hints.attach` recusa envelopes `{"success": true}`, `HintIndex._refresh` usa conexão
+    somente-leitura de `250 ms` e `with_lesson` cede o `transform_tool_result` (`return None`) sempre que um plugin
+    carregado depois também transforma falhas daquela ferramenta, entregando a dica de forma aditiva no próximo
+    `pre_llm_call`.
+- **Alinhamento de commits fixados e preservação de builds `+local` (`environment.py`).**
+  - `_self_drift` reconhece perfis fixados (`--ref`) já alinhados ao commit exato do perfil principal (`sha == self_sha`),
+    eliminando propostas repetidas de reinstalação no mesmo commit.
+  - A checagem de atualizações do catálogo preserva plugins com sufixo de build local SemVer / PEP 440 (`+` na versão,
+    como `0.8.0+atlas.1`) ou instalados por link simbólico, sem sugerir sobrescrita de patches locais.
 - **Subnota `lições` mais justa no Índice de evolução e modelo `not_found` mais claro (`evolution_index.py`, `lessons.py`).**
   - Lições ativas ainda sem veredicto formal (`verdict IS NULL`), já lidas pelo agente há pelo menos 3 dias e que
     cortaram a taxa de falha pela metade ou mais, agora contribuem com meio peso na subnota `lições` (limitada a `85`

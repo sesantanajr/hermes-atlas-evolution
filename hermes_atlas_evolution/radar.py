@@ -205,10 +205,49 @@ def plugins(home: Path, *, own_transform: bool = True) -> dict | None:
                                                 and str(row.get("name") or key) == _SELF):
                 overlaps.setdefault(hook, []).append(key)
     result = {"enabled": len(enabled), "errors": errors, "undeclared": undeclared,
-              "overlaps": {hook: names for hook, names in overlaps.items() if len(names) > 1}}
+              "overlaps": _real_overlaps(overlaps, [bundled, Path(home) / "plugins"])}
     if user_enabled is not None:
         result["user_enabled"] = user_enabled
     return result
+
+
+def _real_overlaps(candidates: dict[str, list[str]], roots: list[Path | None]) -> dict[str, list[str]]:
+    """Keep first-wins hook groups whose plugins can actually transform the same call (disjoint tool scopes or
+    disjoint `ok` vs `error` outcomes are left out when source code is present on disk; manifest-only stubs stay)."""
+    from .environment import code_hooks, overlap
+
+    folders: dict[str, Path] = {}
+    for base in roots:
+        if base is None or not Path(base).is_dir():
+            continue
+        try:
+            for child in Path(base).iterdir():
+                if child.is_dir():
+                    folders.setdefault(child.name, child)
+        except OSError:
+            continue
+    filtered: dict[str, list[str]] = {}
+    for hook, names in candidates.items():
+        if len(names) <= 1:
+            continue
+        specs = {}
+        for name in names:
+            folder = folders.get(name)
+            parsed = code_hooks(folder) if folder is not None else {}
+            specs[name] = (parsed or {}).get(hook) if isinstance(parsed, dict) else None
+        if not any(specs.values()):   # manifest-only stubs (no source on disk): keep declared list
+            filtered[hook] = names
+            continue
+        conflicting: set[str] = set()
+        for idx, left in enumerate(names):
+            for right in names[idx + 1:]:
+                a = specs.get(left) or {"scope": "any", "tools": []}
+                b = specs.get(right) or {"scope": "any", "tools": []}
+                if overlap(a, b)[0] != "none":
+                    conflicting.update((left, right))
+        if len(conflicting) > 1:
+            filtered[hook] = [name for name in names if name in conflicting]
+    return filtered
 
 
 def external(conn, *, now: float, days: int = RADAR_DAYS) -> dict:

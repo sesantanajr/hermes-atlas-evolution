@@ -14,7 +14,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from . import lessons
-from .experience import experience, record
+from .experience import record
 
 REFRESH_SECONDS = 60
 MAX_HINTS_PER_SESSION = 6
@@ -32,6 +32,8 @@ def attach(result, sentence: str, lang: str = "en") -> str | None:
         except (ValueError, RecursionError):
             data = None
         if isinstance(data, dict):
+            if data.get("success") is True:
+                return None   # never decorate a result whose envelope explicitly succeeded
             hint = data.get("hint")
             if KEY in data or isinstance(hint, str) and hint.strip():
                 return None   # already advised, by this plugin or by Hermes' own terminal hints
@@ -63,7 +65,9 @@ class HintIndex:
             if clock - self._loaded < REFRESH_SECONDS:
                 return
             self._loaded = clock   # claimed: no other thread reloads during this read
-        with experience(self.home) as conn:   # WAL readers never wait for a writer
+        from .operations import database
+
+        with database(self.home, timeout=0.25, readonly=True) as conn:
             index = lessons.hint_index(conn, lang=self.lang)
         with self._lock:
             self._index = index
