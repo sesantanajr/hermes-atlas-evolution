@@ -44,7 +44,7 @@ _LOCK = threading.Lock()
 # Settings the panel may change: those of the plugin's settings form (plugin.yaml config_schema); admin.SETTINGS.
 SETTINGS = ("lessons", "language", "tool_hints", "feedback_signals", "agent_tools", "slow_turn_seconds",
             "owner_sender_ids", "owner_platforms", "reflector", "reflector_daily_limit", "autopilot_minutes",
-            "runtime_guard", "mode", "overlay_pins")
+            "runtime_guard", "mode", "fleet_managed", "overlay_pins")
 
 
 def _module(name: str):
@@ -264,8 +264,9 @@ def snapshot(home: Path, *, now: float, runtime_config: dict | None = None, lang
                           own_transform=opts["tool_hints"] and opts["lessons"] != "off")
     profile = state["profile"]
 
-    def commands_of(value):   # every command as the owner types it in this profile: `hermes -p <profile> …`
-        return cli.profile_commands(value, profile)
+    def commands_of(value, *, own_profile: bool = False):   # every command as the owner types it in this profile
+        return cli.profile_commands(value, profile,
+                                    gateway=profile if own_profile and profile != "default" else None)
 
     with experience.experience(home) as conn:
         playbook = lessons.listing(conn, lang=lang)
@@ -273,8 +274,12 @@ def snapshot(home: Path, *, now: float, runtime_config: dict | None = None, lang
         queue = cli.lesson_texts(conn, proposals.listing(conn, status="open"), lang)
         if not can_decide:   # before describe: what a lesson proposal "saw" is its text
             queue = cli._hidden_from_agent(queue, "evidence")
-        queue = [{**item, "command": commands_of(item.get("command")),
-                  "explain": {key: commands_of(value) for key, value in explain.describe(item, lang, home=home).items()}}
+        queue = [{**item,
+                  "command": commands_of(item.get("command"),
+                                         own_profile=not str(item.get("code") or "").startswith("env:")),
+                  "explain": {key: commands_of(value,
+                                               own_profile=not str(item.get("code") or "").startswith("env:"))
+                              for key, value in explain.describe(item, lang, home=home).items()}}
                  for item in queue]
         recent = _module("actions").recent(conn, now=now)
         pending = decisions.waiting(conn, lang=lang)
@@ -288,7 +293,7 @@ def snapshot(home: Path, *, now: float, runtime_config: dict | None = None, lang
         channels = [{**channel, "senders": [{"id": None, "sessions": item["sessions"], "owner": item["owner"]}
                                             for item in channel["senders"]]} for channel in channels]
         suggestions = [item for item in suggestions if item["kind"] == "platform"]
-        history = decisions.masked(history)
+        history = decisions.masked(history, lang=lang)
         values = {**values, "owner_sender_ids": [], "owner_sender_count": len(values.get("owner_sender_ids") or ())}
         # text written by the owner, the reflector or the agent: read in the owner's terminal, or here with a login
         playbook = cli._hidden_from_agent(playbook, "lesson")

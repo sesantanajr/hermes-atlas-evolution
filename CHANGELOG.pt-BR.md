@@ -2,6 +2,68 @@
 
 *In English: [CHANGELOG.md](CHANGELOG.md), with every version.*
 
+## 0.14.2
+
+Uma auditoria em produção numa VPS multiperfil rodando a 0.14.1 (um gateway e 11 perfis ativos) revelou timeouts curtos
+dos ganchos sobrescritos para 5 segundos no SQLite, 79 ms de custo no prompt, 21 propostas falsas de
+`plugin_transform_unclear` por callbacks embrulhados, subnota `lições` do Índice de evolução travada em `0/100` mesmo
+com 15 lições ativas zerando erros, estouro simultâneo de CPU nos resumos agendados de segunda às `08:00`, deriva de
+origem de plugins nos recibos `plugin-check` sem aviso, e ajustes de interface e português no painel e na CLI.
+
+### Correções
+
+- **Timeouts dos ganchos no SQLite e latência do prompt (`operations.py`, `integration.py`, `selfcost.py`).**
+  - O `PRAGMA busy_timeout=5000` fixo da `0.14.1` sobrescrevia os timeouts curtos dos observadores de ganchos
+    (`35 ms`) e da leitura do manual no prompt (`250 ms`), permitindo travas de até 5 segundos sob contenção. Agora o
+    `_open_once` respeita o `timeout` de cada chamador enquanto `database()` usa `5.0` s (`5000 ms`) nos comandos
+    normais, aplicando `journal_mode=WAL` uma única vez por banco e processo.
+  - O `playbook_section` passa a abrir conexão somente-leitura (`Path.as_uri()` + `?mode=ro`) assim que o esquema está
+    pronto, mantém cache por 60 s e confere `(COUNT(*), MAX(updated))` das lições ativas antes de recalcular
+    subconsultas.
+  - O `selfcost.summary` agora pondera o `p50_ms` pelo volume de chamadas e impede que execuções avulsas de 1 chamada
+    na CLI distorçam o `p50`/`p95` do gateway quente ou disparem alertas falsos de `self_slow`.
+- **Callbacks embrulhados e métodos `self.<método>` na análise estática de plugins (`environment.py`).**
+  - O `code_hooks` agora desembrulha chamadas como `measured("transform_tool_result", plugin.with_lesson)` (mantendo
+    fábricas sem argumentos como `make()` como desconhecidas) e segue `self.<auxiliar>(tool_name)` em `_scope`. Antes,
+    o próprio plugin marcava seu `transform_tool_result` como `unknown`, abrindo avisos falsos de
+    `plugin_transform_unclear` em vez da orientação exata de `plugin_hints_overlap`.
+- **Subnota `lições` mais justa no Índice de evolução e modelo `not_found` mais claro (`evolution_index.py`, `lessons.py`).**
+  - Lições ativas ainda sem veredicto formal (`verdict IS NULL`), já lidas pelo agente há pelo menos 3 dias e que
+    cortaram a taxa de falha pela metade ou mais, agora contribuem com meio peso na subnota `lições` (limitada a `85`
+    enquanto nenhuma tiver veredicto formal `effective`), evitando que uma única falha inevitável de recurso travado
+    zere um manual inteiro que funciona.
+  - O texto da lição `not_found` agora vale para caminhos, nomes e alvos em `terminal`, `search_files`, arquivos e
+    skills.
+- **Leitura honesta na `fleet` sem PyYAML (`fleet.py`).**
+  - No Python avulso sem PyYAML, o `fleet` agora mostra `config não lida` e destaca `config_unread` em Pede atenção,
+    em vez de listar todos os perfis como `desligado`.
+- **Leitura de configuração entre perfis em escopos hospedados/fixos (`integration.py`).**
+  - Quando `pinned_profile` não pode alternar de perfil (`ScopeSwitchRefused`), `_read_hermes_config` agora confere
+    `get_config_path()` e lê diretamente o `config.yaml` do perfil alvo em vez de devolver a configuração do perfil
+    hospedeiro.
+- **Caminho `install` explícito em `drift.latest_config_version` (`drift.py`).**
+  - Lê primeiro o diretório `install` informado antes de consultar `sys.modules`.
+- **Comandos com `-p <perfil>`, contagem de plugins integrados e revisão de português (`cli.py`, `report.py`, `status.py`, `explain.py`, `radar.py`).**
+  - O agendamento semanal do resumo em perfis nomeados agora espalha o minuto (`01`–`55`) de forma determinística para
+    não disparar `learn` em todos os perfis no mesmo segundo (`default` permanece em `0 8 * * 1`).
+  - Resumos, propostas na CLI e snapshots do painel em perfis nomeados agora incluem `-p <perfil>` nos comandos do
+    Hermes escopados ao perfil (`plugins doctor`, `skills`, `cron remove`, `sessions`, `prompt-size`, `curator`,
+    `config get|migrate`, `tools`).
+  - Corrigidos plurais e traduções em `report.py` (`1 erro em`), `status.py` (`1 tipo` / `tipos`, `roda` / `rodam`),
+    `cli.py` (`decisions.masked(..., lang=lang)` e contagem de reparos do gateway), `explain.py` (explicação clara de
+    diferença de commit em relação ao perfil principal sem `(lead)` cru) e `radar.py` / `report.py` (separando plugins
+    do perfil dos plugins integrados do Hermes).
+
+### Novidades
+
+- **Detecção de deriva de origem de plugins (`drift.py`, `status.py`).** Lê os recibos `pm_*-plugin-check-*.json` do
+  Hermes (apenas identificadores seguros, conferidos no disco) para avisar `drift_plugin_provenance` quando a pasta de
+  um plugin perdeu o `.git` ou diverge do metadado de instalação.
+- **Melhorias no painel do dashboard (`dashboard/plugin_api.py`, `dashboard/dist/index.js`, `dashboard/dist/style.css`).**
+  - Campo `overlay_pins` na aba **Configurações** e inclusão de `"fleet_managed"` em `plugin_api.SETTINGS`.
+  - Busca/filtro instantâneo nas abas **Lições** e **Propostas** quando há 6 ou mais itens.
+  - Suporte a `_itálico_` no renderizador seguro de Markdown em React.
+
 ## 0.14.1
 
 - Garante `PRAGMA busy_timeout=5000`, `journal_mode=WAL`, `synchronous=NORMAL` e `temp_store=MEMORY` em toda abertura de `evolution.sqlite3` no Linux, evitando contenção entre perfis e cron.

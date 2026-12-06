@@ -486,12 +486,26 @@ def _env_what(kind: str, subject: str, e: dict, lang: str) -> str:
                 f"In profile `{where}`, the folder `{target}` was left by an install that failed"
                 f" {_n(e.get('age_days'), lang)} day(s) ago ({_n(e.get('mb'), lang, 1)} MB).")
     if kind == "plugin_update":
+        commands = "; ".join(f"`{item}`" for item in (e.get("commands") or ())[:12] if isinstance(item, str))
+        if e.get("tier") == "lead":
+            lead_sha = str(e.get("lead_sha") or "")[:8]
+            lead_tag = f"{e.get('catalog')}" + (f" (`{lead_sha}`)" if lead_sha else "")
+            listed = ", ".join(
+                f"`{item['profile']}` ({item['installed']}"
+                + (f" @ `{str(item['sha'])[:8]}`" if item.get("sha") else "") + ")"
+                for item in (e.get("profiles") or ())[:12] if isinstance(item, dict)
+            )
+            return (f"`{target}`: o perfil que cuida de todos está na versão {lead_tag}; diferente ou fixada em"
+                    f" {_n(e.get('count'), lang)} perfil(is): {listed}. Comandos: {commands}." if pt else
+                    f"`{target}`: the lead profile runs version {lead_tag}; pinned or on another commit in"
+                    f" {_n(e.get('count'), lang)} profile(s): {listed}. Commands: {commands}.")
+        tiers_pt = {"official": "oficial", "verified": "verificado", "community": "comunidade"}
+        tier = tiers_pt.get(str(e.get("tier") or ""), e.get("tier")) if pt else e.get("tier")
         listed = ", ".join(f"`{item['profile']}` ({item['installed']})" for item in (e.get("profiles") or ())[:12]
                            if isinstance(item, dict))
-        commands = "; ".join(f"`{item}`" for item in (e.get("commands") or ())[:12] if isinstance(item, str))
-        return (f"`{target}`: o catálogo do Hermes ({e.get('tier')}) tem a versão {e.get('catalog')}; instalada em"
+        return (f"`{target}`: o catálogo do Hermes ({tier}) tem a versão {e.get('catalog')}; instalada em"
                 f" {_n(e.get('count'), lang)} perfil(is): {listed}. Comandos: {commands}." if pt else
-                f"`{target}`: the Hermes catalog ({e.get('tier')}) has version {e.get('catalog')}; installed in"
+                f"`{target}`: the Hermes catalog ({tier}) has version {e.get('catalog')}; installed in"
                 f" {_n(e.get('count'), lang)} profile(s): {listed}. Commands: {commands}.")
     if kind == "self_missing":
         return (f"O perfil `{where}` teve {_n(e.get('sessions_7d'), lang)} sessão(ões) em 7 dias e nunca teve o Atlas"

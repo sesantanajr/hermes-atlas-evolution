@@ -43,7 +43,7 @@
                confirmOff: "Every profile back to the settings it had before Auto for all. Go ahead?",
                doneOn: "Auto is on in every profile.", doneOff: "Every profile is back as it was.", go: "Yes, go ahead",
                readOnly: "Switching Auto for every profile needs your dashboard login, or the terminal:", alert: "After the update and in Hermes' logs",
-               restart: "This tab needs the dashboard to load Atlas Evolution 0.14.0: restart the Hermes dashboard. Meanwhile: hermes evolution fleet" },
+               restart: "This tab needs the dashboard to load the current Atlas Evolution: restart the Hermes dashboard. Meanwhile: hermes evolution fleet" },
       tabs: { overview: "Overview", lessons: "Lessons", proposals: "Proposals", health: "Health", fleet: "Fleet", environment: "Environment", settings: "Settings", history: "History",
               digest: "Digest", status: "Status" },
       mode: { auto: "Lessons: automatic", suggest: "Lessons: on approval", off: "Lessons: off" },
@@ -99,6 +99,9 @@
                  other: "It was not done.", otherCode: "It was not done ({code})." },
       lessonsEmpty: "No lessons yet. A tool failure that comes back (3 times, in 2 sessions or on 2 days) becomes one.",
       proposalsEmpty: "No open proposals.",
+      filterPlaceholder: "Filter by tool, profile or keyword…",
+      filterShowing: "Showing {shown} of {total}",
+      filterEmpty: "No item matches this filter.",
       col: { status: "status", origin: "origin", tool: "tool", lesson: "lesson", effect: "measured effect", risk: "risk",
              subject: "subject", command: "command to run", action: "", when: "when", who: "where", what: "decision" },
       runAfter: "Approved. Hermes makes this change with the command below; run it in your terminal:",
@@ -138,6 +141,8 @@
         runtime_guard: "Runtime guard (keeps the agent from taking Hermes down)",
         fleet_managed: "Let the lead profile act here (install, update and move to the trash)",
         fleetHint: "Off: the lead profile, which looks after every profile, still shows what it finds here but changes nothing in this profile by itself.",
+        overlay_pins: "Overlay builders to watch (one `<script>` or `<script>|<guide>` per line)",
+        overlayHint: "Absolute path to each builder script that pins a sha256 of Hermes' file (read-only, never run); up to 8.",
         mode: "Mode (what the plugin does by itself)",
         autoModes: { auto: "Auto: thinks and acts for you in every profile, only what is safe and can be undone",
                      assist: "Assisted (default): on its own it only removes duplicate memory entries; everything else waits for you",
@@ -156,6 +161,7 @@
                  autopilot_minutes: "Learning pass every (minutes)", language: "Language", feedback_signals: "Count corrections and thanks",
                  slow_turn_seconds: "Slow turn after (seconds)", agent_tools: "Agent reads and proposes lessons",
                  tool_hints: "Lesson in the failing tool result", runtime_guard: "Runtime guard", fleet_managed: "Lead profile acts here",
+                 overlay_pins: "Overlay builders watched",
                  owner_sender_ids: "Senders that count as you", owner_platforms: "Channels where every chat counts as you", auto_actions: "Automatic actions" },
         onOff: { default: ["on", "off"] },
         langNames: { auto: "automatic", en: "English", pt: "Português (Brasil)" }, emptyList: "none"
@@ -187,7 +193,7 @@
                confirmOff: "Cada perfil de volta às configurações que tinha antes do Auto para todos. Seguir?",
                doneOn: "O Auto está ligado em todos os perfis.", doneOff: "Todos os perfis voltaram ao que eram.", go: "Sim, seguir",
                readOnly: "Ligar o Auto para todos os perfis pede o seu login no painel, ou o terminal:", alert: "Depois da atualização e nos logs do Hermes",
-               restart: "Esta aba precisa que o dashboard carregue o Atlas Evolution 0.14.0: reinicie o dashboard do Hermes. Enquanto isso: hermes evolution fleet" },
+               restart: "Esta aba precisa que o dashboard carregue a versão atual do Atlas Evolution: reinicie o dashboard do Hermes. Enquanto isso: hermes evolution fleet" },
       tabs: { overview: "Visão geral", lessons: "Lições", proposals: "Propostas", health: "Saúde", fleet: "Frota", environment: "Ambiente", settings: "Configurações", history: "Histórico",
               digest: "Resumo", status: "Situação" },
       mode: { auto: "Lições: automáticas", suggest: "Lições: com aprovação", off: "Lições: desligadas" },
@@ -243,6 +249,9 @@
                  other: "Não foi feito.", otherCode: "Não foi feito ({code})." },
       lessonsEmpty: "Ainda não há lições. Uma falha de ferramenta que volta (3 vezes, em 2 sessões ou em 2 dias) vira uma.",
       proposalsEmpty: "Nenhuma proposta aberta.",
+      filterPlaceholder: "Filtrar por ferramenta, perfil ou palavra…",
+      filterShowing: "Mostrando {shown} de {total}",
+      filterEmpty: "Nenhum item corresponde ao filtro.",
       col: { status: "situação", origin: "origem", tool: "ferramenta", lesson: "lição", effect: "efeito medido", risk: "risco",
              subject: "assunto", command: "comando para rodar", action: "", when: "quando", who: "onde", what: "decisão" },
       runAfter: "Aprovada. Quem faz essa mudança é o Hermes, com o comando abaixo; rode no seu terminal:",
@@ -282,6 +291,8 @@
         runtime_guard: "Proteção do Hermes (impede o agente de derrubar o Hermes)",
         fleet_managed: "Deixar o perfil que cuida de todos agir aqui (instalar, atualizar e mover para a lixeira)",
         fleetHint: "Desligado: o perfil que cuida de todos continua mostrando o que encontra aqui, mas não muda nada neste perfil sozinho.",
+        overlay_pins: "Geradores de sobreposição a vigiar (um `<script>` ou `<script>|<guia>` por linha)",
+        overlayHint: "Caminho absoluto de cada script gerador que fixa o sha256 de um arquivo do Hermes (só lido, nunca executado); até 8.",
         mode: "Modo (o que o plugin faz sozinho)",
         autoModes: { auto: "Auto: pensa e age por você em todos os perfis, só o que é seguro e pode ser desfeito",
                      assist: "Assistido (padrão): sozinho, só remove entradas repetidas da memória; o resto espera você",
@@ -300,6 +311,7 @@
                  autopilot_minutes: "Rodada de aprendizado a cada (minutos)", language: "Idioma", feedback_signals: "Contar correções e agradecimentos",
                  slow_turn_seconds: "Turno lento depois de (segundos)", agent_tools: "Agente lê e propõe lições",
                  tool_hints: "Lição no resultado da ferramenta", runtime_guard: "Proteção do Hermes", fleet_managed: "Perfil que cuida de todos age aqui",
+                 overlay_pins: "Geradores de sobreposição vigiados",
                  owner_sender_ids: "Remetentes que contam como você", owner_platforms: "Canais em que todo chat conta como você", auto_actions: "Ações automáticas" },
         onOff: { default: ["ligado", "desligado"], runtime_guard: ["ligada", "desligada"], tool_hints: ["ligada", "desligada"],
                  auto_actions: ["ligadas", "desligadas"] },
@@ -357,17 +369,26 @@
   }
 
   // ── a small Markdown renderer for the digest and status the plugin already writes (headings, lists, tables,
-  // bold and code). It builds React elements, never HTML strings, so nothing in a lesson can become markup.
+  // bold, emphasis and code). It builds React elements, never HTML strings, so nothing in a lesson can become markup.
   function inline(text, key) {
     const parts = [];
-    const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    const pattern = /(\*\*[^*]+\*\*|`[^`]+`|(?:^|[^\w_])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\w_]))/g;
     let last = 0, match, index = 0;
     while ((match = pattern.exec(text)) !== null) {
-      if (match.index > last) parts.push(text.slice(last, match.index));
-      const token = match[0];
-      parts.push(token[0] === "`" ? h("code", { key: key + "c" + index++, className: "hae-code" }, token.slice(1, -1))
-                                  : h("strong", { key: key + "b" + index++ }, token.slice(2, -2)));
-      last = match.index + token.length;
+      let start = match.index, token = match[0];
+      if (match[2] !== undefined && token[0] !== "_") {
+        start += 1;
+        token = token.slice(1);
+      }
+      if (start > last) parts.push(text.slice(last, start));
+      if (token[0] === "`") {
+        parts.push(h("code", { key: key + "c" + index++, className: "hae-code" }, token.slice(1, -1)));
+      } else if (token[0] === "*") {
+        parts.push(h("strong", { key: key + "b" + index++, className: "hae-strong" }, token.slice(2, -2)));
+      } else {
+        parts.push(h("em", { key: key + "i" + index++ }, token.slice(1, -1)));
+      }
+      last = match.index + match[0].length;
     }
     if (last < text.length) parts.push(text.slice(last));
     return parts;
@@ -799,28 +820,46 @@
 
   function Lessons(props) {
     const t = props.t, rows = props.data.lessons || [];
+    const queryState = hooks.useState("");
+    const query = queryState[0], setQuery = queryState[1];
     const marks = {};
     (props.data.pending || []).forEach(function (item) { marks[item.id] = item.fingerprint; });
     if (!rows.length) return h("p", { className: "hae-muted" }, t.lessonsEmpty);
-    return h("div", { className: "hae-table-wrap" }, h("table", { className: "hae-table" },
-      h("thead", null, h("tr", null, ["#", t.col.status, t.col.origin, t.col.tool, t.col.lesson, t.col.effect, t.col.action].map(function (label, n) {
-        return h("th", { key: n }, label);
-      }))),
-      h("tbody", null, rows.map(function (row) {
-        const full = Object.assign({}, row, { fingerprint: marks[row.id] });
-        return h("tr", { key: row.id, className: row.status === "retired" ? "hae-row-muted" : "" },
-          h("td", null, row.id),
-          h("td", null, h(Pill, { tone: statusTone(row.status) }, t.status[row.status] || row.status)),
-          h("td", null, t.origin[row.origin] || row.origin),
-          h("td", null, h("code", { className: "hae-code" }, row.tool)),
-          h("td", { className: "hae-lesson" }, lessonText(t, row, "l")),
-          h("td", null, effect(t, row)),
-          h("td", null, h(LessonActions, { t: t, row: full, data: props.data, actions: props.actions })));
-      }))));
+    const needle = query.trim().toLowerCase();
+    const visible = !needle ? rows : rows.filter(function (row) {
+      const hay = [row.id, row.tool, row.status, t.status[row.status], row.origin, t.origin[row.origin],
+                   row.lesson, row.verdict, t.verdict[row.verdict]].join(" ").toLowerCase();
+      return hay.indexOf(needle) >= 0;
+    });
+    return h("div", { className: "hae-stack" },
+      rows.length >= 6 ? h("div", { className: "hae-filter-bar" },
+        h("input", { type: "search", className: "hae-input hae-filter-input", value: query,
+                     placeholder: t.filterPlaceholder, "aria-label": t.filterPlaceholder,
+                     onChange: function (event) { setQuery(event.target.value); } }),
+        needle ? h("span", { className: "hae-muted" },
+          fill(t.filterShowing, { shown: fmt(visible.length, 0, t.lang), total: fmt(rows.length, 0, t.lang) })) : null) : null,
+      !visible.length ? h("p", { className: "hae-muted" }, t.filterEmpty) :
+      h("div", { className: "hae-table-wrap" }, h("table", { className: "hae-table" },
+        h("thead", null, h("tr", null, ["#", t.col.status, t.col.origin, t.col.tool, t.col.lesson, t.col.effect, t.col.action].map(function (label, n) {
+          return h("th", { key: n }, label);
+        }))),
+        h("tbody", null, visible.map(function (row) {
+          const full = Object.assign({}, row, { fingerprint: marks[row.id] });
+          return h("tr", { key: row.id, className: row.status === "retired" ? "hae-row-muted" : "" },
+            h("td", null, row.id),
+            h("td", null, h(Pill, { tone: statusTone(row.status) }, t.status[row.status] || row.status)),
+            h("td", null, t.origin[row.origin] || row.origin),
+            h("td", null, h("code", { className: "hae-code" }, row.tool)),
+            h("td", { className: "hae-lesson" }, lessonText(t, row, "l")),
+            h("td", null, effect(t, row)),
+            h("td", null, h(LessonActions, { t: t, row: full, data: props.data, actions: props.actions })));
+        })))));
   }
 
   function Proposals(props) {
     const t = props.t, rows = props.data.proposals || [], act = props.actions;
+    const queryState = hooks.useState("");
+    const query = queryState[0], setQuery = queryState[1];
     if (!rows.length) return h("p", { className: "hae-muted" }, t.proposalsEmpty);
     const changes = rows.filter(function (row) { return (row.explain || {}).bulk; });   // one-by-one calls stay out
     const applied = function (result) {
@@ -850,11 +889,24 @@
     };
     const order = ["change", "lesson", "manual", "advice"];
     const sorted = rows.slice().sort(function (a, b) { return order.indexOf(kindOf(a)) - order.indexOf(kindOf(b)); });
+    const needle = query.trim().toLowerCase();
+    const visible = !needle ? sorted : sorted.filter(function (row) {
+      const told = row.explain || {};
+      const hay = [row.id, row.kind, row.subject, row.risk, told.title, told.what, told.advice, row.command].join(" ").toLowerCase();
+      return hay.indexOf(needle) >= 0;
+    });
     return h("div", { className: "hae-stack" },
+      rows.length >= 6 ? h("div", { className: "hae-filter-bar" },
+        h("input", { type: "search", className: "hae-input hae-filter-input", value: query,
+                     placeholder: t.filterPlaceholder, "aria-label": t.filterPlaceholder,
+                     onChange: function (event) { setQuery(event.target.value); } }),
+        needle ? h("span", { className: "hae-muted" },
+          fill(t.filterShowing, { shown: fmt(visible.length, 0, t.lang), total: fmt(rows.length, 0, t.lang) })) : null) : null,
       props.data.can_decide && changes.length ? h("div", { className: "hae-actions hae-actions-left" },
         h(Button, { primary: true, onClick: applyAll, disabled: !!act.working }, count(t.applyAll, changes.length, t.lang)),
         h("span", { className: "hae-muted" }, t.applyAllHint)) : null,
-      sorted.map(function (row) {
+      !visible.length ? h("p", { className: "hae-muted" }, t.filterEmpty) :
+      visible.map(function (row) {
         const told = Object.assign({ title: row.kind, risk: row.risk, category: "manual" }, row.explain || {}, { category: kindOf(row) || "manual" });
         const title = told.title || row.kind || "#" + row.id;   // a kind this panel does not know still has a title
         const lesson = row.evidence && row.evidence.lesson;
@@ -923,11 +975,15 @@
     const invalid = function (values) {
       return Object.keys(NUMBERS).filter(function (key) { return key in values && numberValue(key, values[key]) === null; });
     };
-    const clean = function (values) {   // the numbers as numbers, once they are valid
+    const clean = function (values) {   // the numbers as numbers, and line lists trimmed, once they are valid
       const out = Object.assign({}, values);
       Object.keys(NUMBERS).forEach(function (key) {
         if (key in out && numberValue(key, out[key]) !== null) out[key] = numberValue(key, out[key]);
       });
+      if (Array.isArray(out.overlay_pins)) {
+        out.overlay_pins = out.overlay_pins.map(function (item) { return String(item || "").trim(); })
+                                           .filter(function (item) { return !!item; }).slice(0, 8);
+      }
       return out;
     };
     const changed = function (values) {
@@ -986,6 +1042,12 @@
                            onChange: function (event) { set(key, event.target.value); } },
         options.map(function (value) { return h("option", { key: value, value: value }, (labels || s)[value] || value); }));
     };
+    const linesList = function (key, placeholder) {
+      const value = Array.isArray(form[key]) ? form[key].join("\n") : "";
+      return h("textarea", { className: "hae-input hae-textarea", rows: 3, value: value, disabled: disabled,
+                             placeholder: placeholder || "",
+                             onChange: function (event) { set(key, event.target.value.split(/\r?\n/)); } });
+    };
     return h("div", { className: "hae-stack" },
       pendingReload.length ? h("p", { className: "hae-notice" }, inline(count(s.reloadPending, pendingReload.length, t.lang, {
         keys: pendingReload.map(function (key) { return s.short[key] || key; }).join(", ") }), "rp")) : null,
@@ -1005,7 +1067,8 @@
           field("agent_tools", checkbox("agent_tools")),
           field("tool_hints", checkbox("tool_hints")),
           field("runtime_guard", checkbox("runtime_guard"), form.runtime_guard === false ? s.guardWarn : null),
-          field("fleet_managed", checkbox("fleet_managed"), s.fleetHint))),
+          field("fleet_managed", checkbox("fleet_managed"), s.fleetHint),
+          field("overlay_pins", linesList("overlay_pins", "/path/to/build_overlay.py|docs/rebuild.md"), s.overlayHint))),
       h(Section, { title: s.owner },
         h("div", { className: "hae-stack" },
           h("p", { className: "hae-muted" }, s.ownerHint),

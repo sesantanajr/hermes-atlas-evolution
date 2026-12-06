@@ -2,6 +2,68 @@
 
 *Em português: [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md).*
 
+## 0.14.2
+
+An audit of a live multi-profile VPS running 0.14.1 (one gateway, 11 active profiles) uncovered SQLite hook timeouts
+clobbered to 5 seconds, 79 ms prompt overhead, 21 false `plugin_transform_unclear` proposals from wrapped hook
+callbacks, an Evolution index `lessons` score stuck at `0/100` despite 15 active zero-failure lessons, Monday `08:00`
+digest cron stampedes across profiles, unmonitored plugin provenance drift in `plugin-check` receipts, and several
+dashboard and Portuguese localization rough edges.
+
+### Fixed
+
+- **SQLite hook timeouts and prompt latency (`operations.py`, `integration.py`, `selfcost.py`).**
+  - `0.14.1`'s hardcoded `PRAGMA busy_timeout=5000` overwrote the short timeouts passed by hook observers (`35 ms`)
+    and prompt readers (`250 ms`), letting hook calls stall up to 5 seconds under write contention. `_open_once` now
+    sets `PRAGMA busy_timeout` from each caller's `timeout` while `database()` defaults to `5.0` s (`5000 ms`) for
+    normal commands, and sets `journal_mode=WAL` once per database file and process.
+  - `playbook_section` now opens a fast read-only connection (`Path.as_uri()` + `?mode=ro`) once the schema is ready,
+    caches for 60 s, and checks `(COUNT(*), MAX(updated))` of active lessons before re-running correlated failure
+    subqueries.
+  - `selfcost.summary` now weights `p50_ms` by call volume and prevents 1-call cold CLI invocations from overriding a
+    warm gateway's `p50`/`p95` or raising false `self_slow` alerts.
+- **Wrapped hook callbacks and `self.<method>` helpers in static plugin scans (`environment.py`).**
+  - `code_hooks` now unwraps wrapper calls such as `measured("transform_tool_result", plugin.with_lesson)` (while
+    leaving zero-argument factory calls `make()` unresolved) and follows `self.<helper>(tool_name)` inside `_scope`.
+    Previously the plugin marked its own `transform_tool_result` hook as `unknown`, opening false
+    `plugin_transform_unclear` proposals instead of actionable `plugin_hints_overlap` guidance.
+- **Fairer Evolution index `lessons` score and clearer `not_found` lesson template (`evolution_index.py`, `lessons.py`).**
+  - Active lessons not yet formally judged (`verdict IS NULL`) that have been shown to the agent for at least 3 days
+    and cut their failure rate by half or more now contribute half weight to the `lessons` subscore (capped at `85`
+    until at least one lesson earns formal `effective`), preventing a single unpreventable locked-resource failure
+    from zeroing out a working playbook.
+  - `not_found` template wording now covers paths, names and targets across `terminal`, `search_files`, file and skill
+    tools instead of telling the agent to "open" command tools from a listing.
+- **Standalone `fleet` honesty when `config.yaml` cannot be read (`fleet.py`).**
+  - Without PyYAML (standalone Python), `fleet` now marks profiles with `config_unread` (`config unread` /
+    `config não lida`) and surfaces `config_unread` in Needs attention instead of reporting every profile as `off`.
+- **Cross-profile config reading in hosted/pooled scopes (`integration.py`).**
+  - When `pinned_profile` cannot switch profiles (`ScopeSwitchRefused`), `_read_hermes_config` now checks
+    `get_config_path()` and falls back to reading the target profile's `config.yaml` directly instead of returning the
+    host profile's configuration.
+- **Explicit `install` path in `drift.latest_config_version` (`drift.py`).**
+  - Reading `_config_version` now inspects an explicit `install` directory before consulting `sys.modules`.
+- **Profile-scoped commands, bundled plugin counts and localization fixes (`cli.py`, `report.py`, `status.py`, `explain.py`, `radar.py`).**
+  - Weekly digest cron schedules on named profiles now stagger their minute deterministically (`01`–`55`) instead of
+    launching every profile's `learn` pass at `08:00:00` simultaneously (`default` stays at `0 8 * * 1`).
+  - Named-profile digests, CLI proposals and dashboard snapshots now add `-p <profile>` to profile-scoped Hermes
+    commands (`plugins doctor`, `skills`, `cron remove`, `sessions`, `prompt-size`, `curator`, `config get|migrate`,
+    `tools`).
+  - Fixed Portuguese pluralization and translations in `report.py` (`1 erro em`), `status.py` (`1 tipo` / `tipos`,
+    `roda` / `rodam`), `cli.py` (`decisions.masked(..., lang=lang)` and gateway repair undo counts), `explain.py`
+    (clear lead-profile commit skew description instead of `(lead)`), and `radar.py` / `report.py` (separating user
+    plugins from Hermes' built-in bundled plugins).
+
+### Added
+
+- **Plugin provenance drift detection (`drift.py`, `status.py`).** Reads Hermes' `pm_*-plugin-check-*.json` receipts
+  (safe identifiers only, verified against disk) to surface `drift_plugin_provenance` when a plugin folder lost its
+  `.git` or diverges from Hermes' install metadata.
+- **Dashboard panel upgrades (`dashboard/plugin_api.py`, `dashboard/dist/index.js`, `dashboard/dist/style.css`).**
+  - Added `overlay_pins` editor to the **Settings** tab and `"fleet_managed"` to `plugin_api.SETTINGS`.
+  - Added instant client-side search/filter bars on **Lessons** and **Proposals** when 6 or more items are present.
+  - Added `_italic_` rendering to the safe React Markdown inline parser.
+
 ## 0.14.1
 
 - Enforce `PRAGMA busy_timeout=5000`, `journal_mode=WAL`, `synchronous=NORMAL`, and `temp_store=MEMORY` whenever opening `evolution.sqlite3` on Linux, reducing lock contention across profiles and cron jobs.

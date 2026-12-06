@@ -427,9 +427,11 @@ def notify_view(result: dict) -> dict | None:
     return view
 
 
-def digest_schedule_spec(home: Path, *, weekday: int = 1, hour: int = 8, days: int = 7, lang: str = "en",
-                         deliver: str = "local") -> dict:
-    """A no-agent cron recipe that delivers the digest weekly. Nothing is written and no job is created."""
+def digest_schedule_spec(home: Path, *, weekday: int = 1, hour: int = 8, minute: int | None = None,
+                         days: int = 7, lang: str = "en", deliver: str = "local") -> dict:
+    """A no-agent cron recipe that delivers the digest weekly. Nothing is written and no job is created. Named profiles
+    spread their minute across the hour so many profiles never launch `learn` at the exact same second."""
+    import hashlib
     import re
     import shlex
 
@@ -438,11 +440,16 @@ def digest_schedule_spec(home: Path, *, weekday: int = 1, hour: int = 8, days: i
 
     if type(weekday) is not int or not 0 <= weekday <= 6 or type(hour) is not int or not 0 <= hour <= 23:
         raise ValueError("Use a weekday from 0 (Sunday) to 6 and an hour from 0 to 23")
+    if minute is not None and (type(minute) is not int or not 0 <= minute <= 59):
+        raise ValueError("Use a minute from 0 to 59")
     if type(days) is not int or not 1 <= days <= 35 or lang not in lessons.LANGUAGES:
         raise ValueError("Use 1 to 35 days and the language en or pt")
     if not isinstance(deliver, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:@+-]{0,119}", deliver):
         raise ValueError("deliver must be a Hermes delivery target such as local or origin")
     profile = Path(home).expanduser().resolve()
+    if minute is None:
+        minute = (1 + hashlib.blake2s(profile.name.encode("utf-8"), digest_size=2).digest()[0] % 55
+                  if profile.parent.name == "profiles" else 0)
     arguments = [*_profile_args(Path(home).expanduser()), "evolution", "report", "--days", str(days), "--lang", lang]
     script_name = "hermes-atlas-evolution-digest.py"
     script = f'''"""Deliver the Atlas Evolution digest without an agent turn."""
@@ -473,7 +480,7 @@ except (OSError, subprocess.TimeoutExpired):
 
 print(result.stdout.rstrip())
 '''
-    create_args = ["hermes", *_profile_args(Path(home).expanduser()), "cron", "create", f"0 {hour} * * {weekday}", "--name",
+    create_args = ["hermes", *_profile_args(Path(home).expanduser()), "cron", "create", f"{minute} {hour} * * {weekday}", "--name",
                    "hermes-atlas-evolution-digest", "--no-agent", "--script", script_name, "--deliver", deliver]
     return {"status": "planned", "profile_home": str(profile), "script_name": script_name,
             "script_path": str(profile / "scripts" / script_name), "script_content": script,

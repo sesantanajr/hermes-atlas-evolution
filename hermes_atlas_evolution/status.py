@@ -1342,6 +1342,8 @@ _FLEET_TEXT = {
         "drift_stash_old": "Old stashes of Hermes updates can go: see **After the Hermes update**.",
         "drift_plugins_off": "The last Hermes update turned plugins off and they are still off: see **After the Hermes "
                              "update**.",
+        "drift_plugin_provenance": "A plugin's folder no longer matches Hermes' install metadata (for example, it has "
+                                   "no `.git`), so `plugins update` skips it: see **After the Hermes update**.",
         "drift_restart_failed": "A service did not come back after the last Hermes update: see **After the Hermes "
                                 "update**.",
         "drift_config_behind": "A profile's configuration is on an older schema than this Hermes writes: see **After "
@@ -1380,6 +1382,9 @@ _FLEET_TEXT = {
                            "Hermes**.",
         "drift_plugins_off": "A última atualização do Hermes desligou plugins que continuam desligados: veja **Depois da "
                              "atualização do Hermes**.",
+        "drift_plugin_provenance": "A pasta de um plugin não bate mais com o metadado de instalação do Hermes (por "
+                                   "exemplo, ficou sem `.git`), então o `plugins update` o pula: veja **Depois da "
+                                   "atualização do Hermes**.",
         "drift_restart_failed": "Um serviço não voltou depois da última atualização do Hermes: veja **Depois da "
                                 "atualização do Hermes**.",
         "drift_config_behind": "A configuração de um perfil está num esquema mais antigo que o deste Hermes: veja "
@@ -1624,8 +1629,10 @@ def fleet_health_lines(health: dict | None, lang: str = "en", *, everything: boo
         out += ["", "## " + ("Avisos do Hermes nos logs (7 dias)" if pt else "Hermes' warnings in its logs (7 days)"), "",
                 *found]
         if rest > 0:
-            out.append(f"- Mais {rest} tipo(s) de aviso sem nada a fazer: `hermes evolution fleet`." if pt else
-                       f"- {rest} more kind(s) of warning with nothing to do: `hermes evolution fleet`.")
+            out.append(("- " + plural(rest, "Mais 1 tipo de aviso sem nada a fazer: `hermes evolution fleet`.",
+                                      "Mais {n} tipos de aviso sem nada a fazer: `hermes evolution fleet`.")) if pt else
+                       ("- " + plural(rest, "1 more kind of warning with nothing to do: `hermes evolution fleet`.",
+                                      "{n} more kinds of warning with nothing to do: `hermes evolution fleet`.")))
     return out
 
 
@@ -2009,7 +2016,10 @@ def _environment_markdown(home: Path, lang: str = "en", *, mode: str = "auto") -
                 where = [entry.get("profile") for entry in evidence.get("profiles") or ()
                          if isinstance(entry, dict) and entry.get("reason") == reason]
                 if where:
-                    lines.append(f"  - {t[reason].format(profiles=', '.join(f'`{who}`' for who in where), lead=name)}")
+                    text = t[reason].format(profiles=", ".join(f"`{who}`" for who in where), lead=name)
+                    text = text.replace("run(s)", "runs" if len(where) == 1 else "run").replace(
+                        "roda(m)", "roda" if len(where) == 1 else "rodam")
+                    lines.append(f"  - {text}")
         if told.get("advice"):
             lines.append(f"  - {t['advice']}: {told['advice']}")
         if item.get("command"):

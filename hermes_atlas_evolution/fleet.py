@@ -112,8 +112,10 @@ def profile_row(name: str, home: Path, *, now: float, read_config=None) -> dict:
 
     read_config = read_config or _read_config
     config = read_config(Path(home))
+    config_unread = config is None and (Path(home) / "config.yaml").is_file()
     enabled = isinstance(config, dict) and has_plugin(Path(home), config)
-    row = {"profile": name, "home": str(home), "enabled": enabled, "version": plugin_version(Path(home)),
+    row = {"profile": name, "home": str(home), "enabled": enabled, "config_unread": config_unread,
+           "version": plugin_version(Path(home)),
            "mode": profile_mode(Path(home), read_config=lambda _home: config) if enabled else None,
            "managed": fleet_managed(Path(home), read_config=lambda _home: config) if isinstance(config, dict) else False,
            "sessions_7d": _sessions(Path(home), since=now - 7 * 86_400)}
@@ -227,6 +229,8 @@ def overview(home: Path, *, now: float | None = None, read_config=None) -> dict:
 def attention(view: dict) -> list[str]:
     found = []
     rows = view.get("profiles") or ()
+    if any(row.get("config_unread") for row in rows):
+        found.append("config_unread")
     if any(row.get("overdue") for row in rows):
         found.append("fleet_pass_overdue")
     versions = {row.get("version") for row in rows if row.get("enabled")}
@@ -687,7 +691,9 @@ def markdown(view: dict, lang: str = "en") -> str:
     for row in sorted(rows, key=lambda item: (not item.get("enabled"), -(item.get("sessions_7d") or 0), item["profile"])):
         name = f"**{row['profile']}**" if row["profile"] == view.get("lead") else row["profile"]
         if not row.get("enabled"):
-            out.append(f"| {name} | {'desligado' if pt else 'off'} | — | — | — | — | — | — |")
+            state_word = (("config não lida" if pt else "config unread") if row.get("config_unread")
+                          else ("desligado" if pt else "off"))
+            out.append(f"| {name} | {state_word} | — | — | — | — | — | — |")
             continue
         last = row.get("last_pass")
         age = _age(now - last if last else None, lang)

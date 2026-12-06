@@ -175,7 +175,9 @@ _BARE_COMMAND = re.compile(r"(?<![\w./-])hermes (?=(?:evolution|config set)\b)")
 # Hermes' own commands that act on one profile, in a text about this profile only (status, the menu's own words):
 # its plugins and its scheduled tasks, and the gateway that serves it. `hermes pm …` stays as it is: its tool store
 # belongs to the whole install (pm.paths: <root>/tools), whatever profile runs it.
-_BARE_HERE = re.compile(r"(?<![\w./-])hermes (?=(?:plugins (?:list|update)|cron list)\b)")
+_BARE_HERE = re.compile(r"(?<![\w./-])hermes (?=(?:plugins (?:list|update|doctor)|skills (?:list|inspect|audit|update)|"
+                        r"cron (?:list|remove)|sessions (?:list|repair)|prompt-size|"
+                        r"curator (?:lock|unlock|ledger|archive|rollback)|config (?:get|migrate)|tools)\b)")
 _BARE_GATEWAY = re.compile(r"(?<![\w./-])hermes (?=gateway (?:restart|status|start|stop)\b)")
 
 
@@ -1248,7 +1250,7 @@ def _decisions(args, home: Path, *, now: float, lang: str, runtime_config=None):
     with experience(home) as conn:
         if task == "list":
             history = decisions.history(conn, lang=lang, limit=getattr(args, "limit", 50) or 50)
-            return decisions.masked(history) if _agent_shell() else history
+            return decisions.masked(history, lang=lang) if _agent_shell() else history
         _operator_only()
         row = conn.execute("SELECT kind, target FROM decision_log WHERE id=?", (args.id,)).fetchone()
         if row is not None and row["kind"] != "setting":
@@ -2153,10 +2155,13 @@ def _care_action_md(result: dict, task: str, lang: str) -> str:
                          f"\nLeft out (can no longer be undone: the file changed since the repair, or its copy is "
                          f"gone): `{item.get('unit')}` ({item.get('file')})\n")
             if result.get("earlier"):   # the journal keeps every repair: run again to go back one more
-                text += (f"\n{result['earlier']} reparo(s) anterior(es) ainda pode(m) ser desfeito(s): rode o mesmo "
-                         "comando de novo para voltar mais um.\n" if pt else
-                         f"\n{result['earlier']} earlier repair(s) can still be undone: run the same command again to "
-                         "go back one more.\n")
+                count = result["earlier"]
+                text += (("\n1 reparo anterior ainda pode ser desfeito: rode o mesmo comando de novo para voltar "
+                          "mais um.\n" if count == 1 else
+                          f"\n{count} reparos anteriores ainda podem ser desfeitos: rode o mesmo comando de novo "
+                          "para voltar mais um.\n") if pt else
+                         f"\n{count} earlier repair(s) can still be undone: run the same command again to go back one "
+                         "more.\n")
             return text
         if result.get("reload_only"):   # the file was right already: systemd had not read it again
             head = (("Gateway ativo: o arquivo já estava certo, o systemd só precisava relê-lo." if pt else
@@ -2431,7 +2436,11 @@ def _proposals_md(rows: list, home: Path, lang: str, *, everything: bool) -> str
         if told.get("undo") and waiting:
             lines.append(f"  - {t['undo_label']}: {_undo_words(told['undo'])}")
         elif item.get("command") and item.get("kind") not in ("lesson", "investigate_failure"):
-            lines.append(f"  - {t['command_label']}: `{item['command']}`")
+            profile = _profile_name(home)
+            own = not str(item.get("code") or "").startswith("env:")
+            cmd = profile_commands(item["command"], profile,
+                                   gateway=profile if own and profile != "default" else None)
+            lines.append(f"  - {t['command_label']}: `{cmd}`")
     if any(item.get("status") in ("open", "approved") for item in rows):
         lines += ["", t["proposals_decide"].format(approve=_hermes_cmd(home, "evolution proposals approve <id>"),
                                                    reject=_hermes_cmd(home, "evolution proposals reject <id>"),

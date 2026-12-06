@@ -52,6 +52,14 @@ Se um perfil ainda tem o plugin com o nome antigo `hermes-evolution`, rode `herm
 
 O que mudou em cada versão: [Mudanças](../../CHANGELOG.pt-BR.md).
 
+## Atualizar para a 0.14.2
+
+Atualize todos os perfis (`hermes -p default evolution update --all` ou `sh install.sh --all --yes --restart`) e reinicie o gateway e o dashboard uma vez. Nada para migrar à mão.
+
+- **Propostas falsas de `plugin_transform_unclear` expiram sozinhas** na próxima varredura do ambiente (`hermes -p default evolution environment scan` ou na próxima rodada automática).
+- **Timeouts curtos nos ganchos e leitura somente-leitura no prompt** passam a valer assim que o gateway reinicia (`35 ms` nos observadores, `250 ms` `mode=ro` no `playbook_section`).
+- **`overlay_pins`** agora também pode ser editado diretamente na aba **Configurações** do painel, além do `hermes config set`.
+
 ## Atualizar para a 0.14.0
 
 Atualize todos os perfis como acima e **reinicie o gateway uma vez**: um gateway iniciado por um lançador próprio (que

@@ -37,6 +37,7 @@ PAIRS = (
     ("Use a weekday from 0 (Sunday) to 6 and an hour from 0 to 23", "Use um dia da semana de 0 (domingo) a 6 e uma hora de 0 a 23"),
     ("Use 1 to 35 days and the language en or pt", "Use de 1 a 35 dias e o idioma en ou pt"),
     ("Use an hour from 0 to 23", "Use uma hora de 0 a 23"),
+    ("Use a minute from 0 to 59", "Use um minuto de 0 a 59"),
     ("Say on or off", "Diga on ou off"),
     ("evolution.overlay_pins must list up to 8 absolute paths",
      "evolution.overlay_pins deve listar até 8 caminhos absolutos"),

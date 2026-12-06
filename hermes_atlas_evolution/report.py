@@ -167,7 +167,7 @@ _TEXT = {
         "orphan_note": "reaped after a disconnect or restart, so Hermes' end-of-session work did not run",
         "context_line": "Context per agent call", "avg": "average of", "tokens": "tokens", "cached": "served from cache",
         "calls": "calls", "compaction_line": "Compactions", "kept": "kept", "of_context": "of the context",
-        "plugins_line": "Plugins of this process", "enabled": "enabled", "load_errors": "failed to load",
+        "plugins_line": "Plugins of this process", "enabled": "enabled", "bundled_note": "(+{n} built-in)", "load_errors": "failed to load",
         "undeclared": "register hooks they do not declare", "overlap": "compete for", "first_wins": "only the first result counts",
         "guard_line": "Runtime guard", "vetoed": "commands vetoed", "gateway_stop": "gateway restart or kill",
         "change_kinds": {"lesson": "lesson", "skill": "skill", "config": "setting"},
@@ -180,8 +180,9 @@ _TEXT = {
         "approvals_hint": "review those settings with `hermes config get`, and the `command_allowlist`; never approve everything",
         "external_fault": "calls blocked because a plugin's `pre_tool_call` hung or failed",
         "external_rewrite": "commands rewritten by a plugin that then failed (never turned into lessons)",
-        "research_line": "Web research", "research_turns": "turns", "research_slow": "over {limit} s",
-        "research_errors": "errors in", "research_calls": "calls", "research_p95": "1 in 20 takes more than",
+        "research_line": "Web research", "research_turns": ("{n} turn", "{n} turns"), "research_slow": "over {limit} s",
+        "research_errors": ("{n} error in", "{n} errors in"), "research_calls": ("{n} call", "{n} calls"),
+        "research_p95": "1 in 20 takes more than",
     },
     "pt": {
         "title": "Atlas Evolution · resumo de {days} dias ({span}, UTC)",
@@ -223,7 +224,7 @@ _TEXT = {
         "orphan_note": "recolhidas após desconexão ou reinício, sem o encerramento normal do Hermes",
         "context_line": "Contexto por chamada do agente", "avg": "média de", "tokens": "tokens", "cached": "servido do cache",
         "calls": "chamadas", "compaction_line": "Compactações", "kept": "mantiveram", "of_context": "do contexto",
-        "plugins_line": "Plugins deste processo", "enabled": "ativos", "load_errors": "falharam ao carregar",
+        "plugins_line": "Plugins deste processo", "enabled": "ativos", "bundled_note": "(+{n} integrados)", "load_errors": "falharam ao carregar",
         "undeclared": "registram ganchos (hooks) que não declaram", "overlap": "disputam", "first_wins": "só o primeiro resultado vale",
         "guard_line": "Proteção do Hermes", "vetoed": "comandos barrados", "gateway_stop": "reinício ou encerramento do gateway",
         "change_kinds": {"lesson": "lição", "skill": "skill", "config": "configuração"},
@@ -236,8 +237,9 @@ _TEXT = {
         "approvals_hint": "revise essas configurações com `hermes config get`, e o `command_allowlist`; nunca aprove tudo",
         "external_fault": "chamadas bloqueadas porque o `pre_tool_call` de um plugin travou ou falhou",
         "external_rewrite": "comandos reescritos por um plugin que depois falharam (nunca viram lição)",
-        "research_line": "Pesquisas na web", "research_turns": "turnos", "research_slow": "acima de {limit} s",
-        "research_errors": "erros em", "research_calls": "chamadas", "research_p95": "1 em cada 20 passa de",
+        "research_line": "Pesquisas na web", "research_turns": ("{n} turno", "{n} turnos"), "research_slow": "acima de {limit} s",
+        "research_errors": ("{n} erro em", "{n} erros em"), "research_calls": ("{n} chamada", "{n} chamadas"),
+        "research_p95": "1 em cada 20 passa de",
     },
 }
 _VERDICT = {
@@ -429,7 +431,13 @@ def _health(report: dict, lang: str) -> list[str]:
                      f"{_number(squeeze['kept_pct'], lang, 1)}% {t['of_context']}")
     loaded = health.get("plugins") or health.get("plugins_snapshot")
     if loaded:
-        parts = [f"{_number(loaded['enabled'], lang)} {t['enabled']}"]
+        user_on = loaded.get("user_enabled")
+        total_on = loaded["enabled"]
+        if type(user_on) is int and 0 <= user_on < total_on:
+            shown_on = f"{_number(user_on, lang)} {t['enabled']} " + t["bundled_note"].format(n=_number(total_on - user_on, lang))
+        else:
+            shown_on = f"{_number(total_on, lang)} {t['enabled']}"
+        parts = [shown_on]
         if loaded["errors"]:
             parts.append(f"{t['load_errors']}: " + ", ".join(f"`{item['plugin']}`" for item in loaded["errors"][:6]))
         if loaded["undeclared"]:
@@ -460,10 +468,11 @@ def _health(report: dict, lang: str) -> list[str]:
         lines.append(line)
     research = report.get("research") or {}
     if research.get("turns"):
-        lines.append(f"- **{t['research_line']}:** {_number(research['turns'], lang)} {t['research_turns']} · "
+        lines.append(f"- **{t['research_line']}:** {_plural(t['research_turns'], research['turns'], lang)} · "
                      f"{t['research_p95']} {_seconds(research['p95_ms'], lang)} · {_number(research['slow_turns'], lang)} "
-                     f"{t['research_slow'].format(limit=research['limit_ms'] // 1000)} · {_number(research['tool_errors'], lang)} "
-                     f"{t['research_errors']} {_number(research['tool_calls'], lang)} {t['research_calls']}")
+                     f"{t['research_slow'].format(limit=research['limit_ms'] // 1000)} · "
+                     f"{_plural(t['research_errors'], research['tool_errors'], lang)} "
+                     f"{_plural(t['research_calls'], research['tool_calls'], lang)}")
     guard = report.get("guard") or {}
     if guard:
         detail = " · ".join(f"{t[kind]} {count}" for kind, count in sorted(guard.items()) if kind in t)
@@ -655,5 +664,8 @@ def markdown(report: dict, lang: str = "en") -> str:
     lines += ["", "_" + t["footer"] + "_"]
     from .cli import profile_commands
 
-    # every command as the owner types it in this profile: `hermes -p <profile> evolution …` (cli._hermes_cmd)
-    return profile_commands("\n".join(lines) + "\n", report.get("profile"))
+    # every command as the owner types it in this profile: `hermes -p <profile> evolution …` (cli._hermes_cmd), and
+    # for named profiles, profile-scoped Hermes commands (`sessions list`, `prompt-size`, `curator …`, `plugins …`)
+    profile = report.get("profile")
+    return profile_commands("\n".join(lines) + "\n", profile,
+                            gateway=profile if profile and profile != "default" else None)

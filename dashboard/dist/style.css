@@ -86,3 +86,6 @@
 .hae-select:disabled, .hae-input:disabled, .hae-button:disabled { opacity: .55; cursor: not-allowed; }
 .hae-page .hae-select-field { max-width: 28rem; }
 .hae-field .hae-input { max-width: 10rem; }
+.hae-field .hae-textarea { width: min(38rem, 100%); max-width: 38rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82rem; line-height: 1.4; resize: vertical; }
+.hae-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.hae-page .hae-filter-input { width: min(24rem, 100%); max-width: 24rem; }

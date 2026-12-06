@@ -567,19 +567,21 @@ def stashes(install: Path, host, *, now: float | None = None) -> list[dict] | No
 
 # ── configuration schema of every profile ───────────────────────────────────────────────────────────────────────
 def latest_config_version(install: Path | None) -> int | None:
-    """The `_config_version` this Hermes writes (hermes_cli/config_defaults.py), read as text."""
+    """The `_config_version` this Hermes writes (hermes_cli/config_defaults.py), read from `install` first when given."""
+    if install is not None:
+        try:
+            with open(Path(install) / "hermes_cli" / "config_defaults.py", encoding="utf-8", errors="replace") as stream:
+                match = _LATEST.search(stream.read(FILE_READ_LIMIT))
+            if match:
+                return int(match.group(1))
+        except OSError:
+            pass
+        return None
     module = sys.modules.get("hermes_cli.config_defaults")
     defaults = getattr(module, "DEFAULT_CONFIG", None) if module is not None else None
     if isinstance(defaults, dict) and type(defaults.get("_config_version")) is int:
         return defaults["_config_version"]
-    if install is None:
-        return None
-    try:
-        with open(Path(install) / "hermes_cli" / "config_defaults.py", encoding="utf-8", errors="replace") as stream:
-            match = _LATEST.search(stream.read(FILE_READ_LIMIT))
-    except OSError:
-        return None
-    return int(match.group(1)) if match else None
+    return None
 
 
 def config_versions(root: Path, latest: int | None) -> list[dict]:
@@ -621,6 +623,65 @@ def plugins_still_off(root: Path, update: dict | None) -> list[dict]:
     return still
 
 
+def _plugin_still_drifted(root: Path, name: str, reason: str) -> list[str]:
+    """Profiles where `name` is installed and still has the provenance issue (`no_git` -> folder has no `.git`)."""
+    from .environment import _is_plugin_dir, profiles
+
+    affected = []
+    for profile, home in profiles(Path(root)):
+        folder = Path(home) / "plugins" / name
+        if not _is_plugin_dir(folder):
+            continue
+        if reason == "no_git" and (folder / ".git").exists():
+            continue   # reinstalled or repaired since the check
+        affected.append(profile)
+    return affected[:20]
+
+
+def plugin_checks(root: Path) -> list[dict]:
+    """Plugins that Hermes' latest `plugin-check` receipt marked as `drift` or `needs_fixing`, kept as safe identifiers
+    only (never raw paths from `reason`) and filtered against disk so a repaired plugin disappears immediately."""
+    folder = Path(root) / "logs" / "update_receipts"
+    try:
+        candidates = sorted((entry.name for entry in os.scandir(folder)
+                             if entry.name.startswith("pm_") and "-plugin-check-" in entry.name
+                             and entry.name.endswith(".json") and entry.is_file()), reverse=True)[:3]
+    except OSError:
+        candidates = []
+    if not candidates and (folder / "latest.json").is_file():
+        candidates = ["latest.json"]
+    for filename in candidates:
+        try:
+            with open(folder / filename, "rb") as stream:
+                data = json.loads(stream.read(2_000_000))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("kind") != "plugin-check":
+            continue
+        checked = _iso(data.get("finished_at")) or _iso(data.get("started_at"))
+        drifted = []
+        for entry in data.get("plugin_checks") or ():
+            if not isinstance(entry, dict):
+                continue
+            klass = str(entry.get("class") or "")
+            fixing = bool(entry.get("needs_fixing"))
+            if klass != "drift" and not fixing:
+                continue
+            name = str(entry.get("name") or "")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", name):
+                continue
+            raw_reason = str(entry.get("reason") or "").lower()
+            reason = "no_git" if "no .git" in raw_reason else ("provenance" if "provenance" in raw_reason else "drift")
+            where = _plugin_still_drifted(root, name, reason)
+            if not where:
+                continue
+            drifted.append({"plugin": name, "reason": reason, "profiles": where, "checked": checked})
+            if len(drifted) >= 20:
+                break
+        return drifted
+    return []
+
+
 # ── the whole reading ───────────────────────────────────────────────────────────────────────────────────────────
 def check(home: Path, *, now: float | None = None, host=None, install: Path | None = None, pins=()) -> dict:
     """Everything above for the Hermes `home` belongs to; `pins`, the builders whose pin of Hermes' files to watch
@@ -657,7 +718,8 @@ def check(home: Path, *, now: float | None = None, host=None, install: Path | No
     for key, reader in (("local", lambda: local_changes(install, host) if install else None),
                         ("stashes", lambda: stashes(install, host, now=now) if install else None),
                         ("config", lambda: config_versions(root, latest_config_version(install))),
-                        ("plugins_off", lambda: plugins_still_off(root, last))):
+                        ("plugins_off", lambda: plugins_still_off(root, last)),
+                        ("plugin_drift", lambda: plugin_checks(root))):
         try:
             reading[key] = reader()
         except Exception:
@@ -691,6 +753,8 @@ def findings(reading: dict) -> list[str]:
         found.append("drift_stash_old")
     if reading.get("plugins_off"):
         found.append("drift_plugins_off")
+    if reading.get("plugin_drift"):
+        found.append("drift_plugin_provenance")
     if update.get("failed_units") or update.get("restart_incomplete"):
         found.append("drift_restart_failed")
     if reading.get("config"):
@@ -725,10 +789,13 @@ def _latest_receipt_name(home: Path) -> str | None:
 
     folder = root_of(Path(home)) / "logs" / "update_receipts"
     try:
-        names = [entry.name for entry in os.scandir(folder) if entry.name.startswith("update_")]
+        updates = [entry.name for entry in os.scandir(folder) if entry.name.startswith("update_")]
+        checks = [entry.name for entry in os.scandir(folder)
+                  if entry.name.startswith("pm_") and "-plugin-check-" in entry.name]
     except OSError:
         return None
-    return max(names) if names else None
+    parts = [max(items) for items in (updates, checks) if items]
+    return "|".join(parts) if parts else None
 
 
 def stored(conn) -> dict | None:
@@ -879,6 +946,21 @@ def lines(reading: dict | None, lang: str = "en") -> list[str]:
                    f"- ⚠️ The update turned the plugin `{item['plugin']}` off in profile `{item['profile']}` and it is "
                    f"still off: `hermes -p {item['profile']} plugins enable {item['plugin']}` once its dependencies "
                    "fit again.")
+    for item in reading.get("plugin_drift") or ():
+        plugin = item.get("plugin") or "?"
+        where = item.get("profiles") or []
+        first_profile = where[0] if where else "default"
+        places = ", ".join(f"`{name}`" for name in where[:6])
+        why_pt = ("a pasta perdeu o `.git` da origem registrada no metadado de instalação"
+                  if item.get("reason") == "no_git" else "a origem instalada diverge do metadado do Hermes")
+        why_en = ("its folder has no `.git` matching the source recorded in Hermes' install metadata"
+                  if item.get("reason") == "no_git" else "its installed folder diverges from Hermes' install metadata")
+        out.append(f"- ⚠️ **Deriva de origem de plugin:** `{plugin}` ({places}): {why_pt}, então `plugins update` não "
+                   f"consegue atualizá-lo. Confira com `hermes -p {first_profile} plugins list` e reinstale da origem "
+                   "desejada se quiser voltar a receber atualizações." if pt else
+                   f"- ⚠️ **Plugin provenance drift:** `{plugin}` ({places}): {why_en}, so `plugins update` cannot "
+                   f"update it. Check `hermes -p {first_profile} plugins list` and reinstall from its source if you "
+                   "want updates again.")
     for unit in update.get("failed_units") or ():
         out.append(f"- ⚠️ `{unit}` não voltou depois da atualização." if pt else
                    f"- ⚠️ `{unit}` did not come back after the update.")

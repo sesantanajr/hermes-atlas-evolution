@@ -31,7 +31,7 @@ A Hermes that runs for weeks piles up problems nobody sees: the agent repeats th
 | | |
 |---|---|
 | 🛰️ **Every profile in one view** | `hermes evolution fleet` (and the dashboard's **Fleet** tab): each profile's version, mode, last learning pass (and whether it is late), lessons, failures and slow turns, with the gateway, its memory and what needs you. One switch turns Auto on for all of them, and back. |
-| 🧭 **Says what a Hermes update left behind** | From Hermes' own update receipts and checkout: local changes parked in a stash, plugins turned off, a file loaded in place of Hermes' own that went stale (or whose builder's pinned hash no longer matches), stashes whose changes never came back, a configuration behind the schema. Read only: it never touches Hermes' code. |
+| 🧭 **Says what a Hermes update left behind** | From Hermes' own update receipts and checkout: local changes parked in a stash, plugins turned off or whose folder lost its git provenance, a file loaded in place of Hermes' own that went stale (or whose builder's pinned hash no longer matches), stashes whose changes never came back, a configuration behind the schema. Read only: it never touches Hermes' code. |
 | 🧠 **Learns from mistakes** | A tool error that keeps coming back becomes a one-sentence lesson the agent reads. The failure is read the way a person would (in a traceback, only the exception; in long output, only its end), each lesson is measured from the first time the agent saw it, with enough evidence before it is called effective, and the ones that do not help, or whose tool nobody uses any more, are retired. A lesson proven in one profile is offered to the others. |
 | 📈 **Shows whether the agent evolves, and why** | The **Evolution index**: one 0–100 score per profile and day, from tool failures, failed or slow turns, your corrections, lessons that worked and Hermes' health, with its 7-day trend. When it moves, it says which part and what moved it (`tools 92 → 62 · terminal +147 errors`). |
 | 🎯 **Says what to do first** | Up to 3 steps ranked by the points each could add to the index, each with its command. A failure that jumps today (a dependency, a key, a service or a quota that changed) is flagged the same day. |
@@ -160,7 +160,7 @@ hermes evolution fleet auto on         # Auto mode in every profile (fleet auto 
 hermes evolution fleet schedule        # the daily report, as a Hermes scheduled task with no agent
 ```
 
-Next steps: [Getting started](docs/en-US/getting-started.md). On an earlier version? See [Updating to 0.14.0](docs/en-US/upgrading.md#updating-to-0140).
+Next steps: [Getting started](docs/en-US/getting-started.md). On an earlier version? See [Updating to 0.14.2](docs/en-US/upgrading.md#updating-to-0142).
 
 ### Modes
 
@@ -270,15 +270,15 @@ Details: [SECURITY.md](SECURITY.md).
 
 [Documentation home](docs/en-US/README.md): [Getting started](docs/en-US/getting-started.md) · [The evolution loop](docs/en-US/evolution-loop.md) · [Maintenance](docs/en-US/maintenance.md) · [Hermes integration](docs/en-US/hermes-integration.md) · [Updating](docs/en-US/upgrading.md) · [Troubleshooting](docs/en-US/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
-### What's new in 0.14.0
+### What's new in 0.14.2
 
-An audit of ten days of a real fleet (one gateway, 12 profiles) found the learning passes stopped in 11 of them since 0.12.0, "effective" lessons judged on a handful of calls and an overlay running stale code after a Hermes update without anyone being told. 0.14.0 fixes that and adds what was missing.
+Building on 0.14.0's fleet view and drift care, an audit of a live 11-profile VPS running 0.14.1 fixed hook latency, static scan false positives, index fairness and multi-profile rough edges:
 
-- **A gateway started by a launcher of its own runs the passes again.** It is told by its main module and Hermes' own `gateway.pid`, not only by `hermes gateway run`; passes run one at a time per process, staggered, at a lower CPU priority.
-- **Every profile in one view** (`hermes evolution fleet`, the **Fleet** tab, menu screen 15) and **Auto for all of them at once** (`fleet auto on`, undone by `fleet auto off`), with a **daily report** as a no-agent scheduled task.
-- **What a Hermes update left behind**: receipts, parked local changes, stale overlays and builder pins (`overlay_pins`), stashes whose changes never came back, plugins turned off, configuration schema.
-- **Hermes' warnings explained** and **the gateway's memory against its budget**, with what to change.
-- **Smarter lessons**: a verdict needs evidence, lessons whose tool nobody calls are retired, one cause on several tools is one sentence, and proven lessons are offered to the other profiles.
+- **Fast, non-blocking hooks and prompt reads.** SQLite `busy_timeout` now honors each caller's budget (`35 ms` on hook observers, `250 ms` on prompt reads, `5 s` on normal commands), `playbook_section` opens read-only (`mode=ro`) and skips re-rendering across TTL expiry when active lessons have not changed, and 1-call cold CLI runs no longer skew gateway `p50`/`p95` or raise false `self_slow` warnings.
+- **Zero false `plugin_transform_unclear` proposals.** Static hook scanning now unwraps wrapper calls (`measured("transform_tool_result", plugin.with_lesson)`) and follows `self.<helper>(tool_name)` across class methods, replacing 21 false `unknown` transform warnings across profiles with accurate `plugin_hints_overlap` guidance.
+- **Fairer Evolution index and clearer `not_found` lessons.** Active lessons shown for 3+ days that cut failure rates by half or more contribute provisional weight before reaching 3.0 expected failures, so a single unpreventable locked-resource error no longer zeroes out a working playbook.
+- **Plugin provenance drift & staggered schedules.** Surfaces `drift_plugin_provenance` from Hermes' `plugin-check` receipts (safe names only, verified on disk), staggers weekly digest cron minutes across named profiles, distinguishes `config unread` from `off` in standalone `fleet`, and guards cross-profile `config.yaml` reads in pooled scopes.
+- **Dashboard & localization upgrades.** `overlay_pins` editor in **Settings**, instant search/filter bars on **Lessons** and **Proposals**, `_italic_` Markdown rendering, separated user vs. bundled plugin counts, `-p <profile>` on named-profile commands, and cleaner Brazilian Portuguese plurals.
 
 Every change: [Changelog](CHANGELOG.md).
 
@@ -311,7 +311,7 @@ O **Atlas Evolution** (`hermes-atlas-evolution`) acompanha tudo isso de dentro d
 | | |
 |---|---|
 | 🛰️ **Todos os perfis numa visão só** | `hermes evolution fleet` (e a aba **Frota** do dashboard): a versão, o modo, a última rodada (e se está atrasada), as lições, as falhas e os turnos lentos de cada perfil, com o gateway, a memória dele e o que espera você. Um botão liga o Modo Auto em todos eles, e desliga. |
-| 🧭 **Diz o que uma atualização do Hermes deixou para trás** | Pelos recibos de atualização e pelo checkout do próprio Hermes: mudanças locais guardadas num stash, plugins desligados, um arquivo carregado no lugar de um do Hermes que ficou desatualizado (ou cujo gerador fixou um hash que não bate mais), stashes cujas mudanças nunca voltaram, uma configuração atrás do esquema. Só leitura: ele nunca mexe no código do Hermes. |
+| 🧭 **Diz o que uma atualização do Hermes deixou para trás** | Pelos recibos de atualização e pelo checkout do próprio Hermes: mudanças locais guardadas num stash, plugins desligados ou cuja pasta perdeu o vínculo git, um arquivo carregado no lugar de um do Hermes que ficou desatualizado (ou cujo gerador fixou um hash que não bate mais), stashes cujas mudanças nunca voltaram, uma configuração atrás do esquema. Só leitura: ele nunca mexe no código do Hermes. |
 | 🧠 **Aprende com os erros** | Um erro de ferramenta que volta vira uma lição de uma frase que o agente passa a ler. A falha é lida como uma pessoa leria (num traceback, só a exceção; numa saída longa, só o fim), cada lição é medida a partir da primeira vez que o agente a viu, com evidência suficiente antes de ser chamada de eficaz, e as que não ajudam, ou cuja ferramenta ninguém usa mais, são aposentadas. Uma lição comprovada num perfil é oferecida aos outros. |
 | 📈 **Mostra se o agente evolui, e por quê** | O **Índice de evolução**: uma nota de 0 a 100 por perfil e por dia, a partir das falhas de ferramentas, dos turnos que falharam ou foram lentos, das suas correções, das lições que funcionaram e da saúde do Hermes, com a tendência de 7 dias. Quando ele muda, diz qual parte e o que a moveu (`ferramentas 92 → 62 · terminal +147 erros`). |
 | 🎯 **Diz o que fazer primeiro** | Até 3 passos em ordem dos pontos que cada um pode somar ao índice, cada um com o seu comando. Uma falha que dispara hoje (uma dependência, uma chave, um serviço ou uma cota que mudou) é avisada no mesmo dia. |
@@ -440,7 +440,7 @@ hermes evolution fleet auto on         # Modo Auto em todos os perfis (fleet aut
 hermes evolution fleet schedule        # o relatório diário, como tarefa agendada do Hermes, sem agente
 ```
 
-Próximos passos: [Primeiros passos](docs/pt-BR/getting-started.md). Já usa uma versão anterior? Veja [Atualizar para a 0.14.0](docs/pt-BR/upgrading.md#atualizar-para-a-0140).
+Próximos passos: [Primeiros passos](docs/pt-BR/getting-started.md). Já usa uma versão anterior? Veja [Atualizar para a 0.14.2](docs/pt-BR/upgrading.md#atualizar-para-a-0142).
 
 ### Modos
 
@@ -550,15 +550,15 @@ Detalhes: [SECURITY.md](SECURITY.md).
 
 [Início da documentação](docs/pt-BR/README.md): [Primeiros passos](docs/pt-BR/getting-started.md) · [O ciclo de evolução](docs/pt-BR/evolution-loop.md) · [Manutenção](docs/pt-BR/maintenance.md) · [Integração com o Hermes](docs/pt-BR/hermes-integration.md) · [Atualização](docs/pt-BR/upgrading.md) · [Solução de problemas](docs/pt-BR/troubleshooting.md) · [Mudanças](CHANGELOG.pt-BR.md)
 
-### Novidades da 0.14.0
+### Novidades da 0.14.2
 
-Uma auditoria de dez dias de uma frota de verdade (um gateway, 12 perfis) achou as rodadas de aprendizado paradas em 11 deles desde a 0.12.0, lições "eficazes" julgadas com um punhado de chamadas e uma sobreposição rodando código desatualizado depois de uma atualização do Hermes, sem ninguém saber. A 0.14.0 corrige isso e traz o que faltava.
+Sobre a base de frota e deriva da 0.14.0, uma auditoria numa VPS real com 11 perfis rodando a 0.14.1 eliminou gargalos de latência nos ganchos, falsos positivos na análise estática, distorções no índice e arestas no uso multiperfil:
 
-- **Um gateway iniciado por um lançador próprio volta a rodar as rodadas.** Ele é reconhecido pelo módulo principal e pelo `gateway.pid` do próprio Hermes, não só pelo `hermes gateway run`; as rodadas rodam uma por vez em cada processo, escalonadas, com prioridade de CPU menor.
-- **Todos os perfis numa visão só** (`hermes evolution fleet`, a aba **Frota**, a tela 15 do menu) e **o Modo Auto para todos de uma vez** (`fleet auto on`, desfeito pelo `fleet auto off`), com um **relatório diário** como tarefa agendada sem agente.
-- **O que uma atualização do Hermes deixou para trás**: recibos, mudanças locais guardadas, sobreposições e pinos de geradores desatualizados (`overlay_pins`), stashes cujas mudanças nunca voltaram, plugins desligados, esquema de configuração.
-- **Os avisos do Hermes explicados** e **a memória do gateway contra o orçamento**, com o que mudar.
-- **Lições mais inteligentes**: um veredicto precisa de evidência, lições cuja ferramenta ninguém chama saem, uma causa em várias ferramentas vira uma frase só, e lições comprovadas são oferecidas aos outros perfis.
+- **Ganchos e leitura de prompt rápidos e sem bloqueio.** O `busy_timeout` do SQLite agora respeita o orçamento de cada chamador (`35 ms` nos observadores de ganchos, `250 ms` no prompt, `5 s` nos comandos normais), o `playbook_section` abre em modo somente-leitura (`mode=ro`) e evita recalcular consultas quando as lições ativas não mudaram, e chamadas frias avulsas na CLI não distorcem mais o `p50`/`p95` do gateway nem disparam avisos falsos de `self_slow`.
+- **Fim dos falsos avisos `plugin_transform_unclear`.** A varredura estática de plugins desembrulha chamadas como `measured("transform_tool_result", plugin.with_lesson)` e segue métodos `self.<auxiliar>(tool_name)`, trocando 21 propostas falsas de `unknown` pela orientação exata de `plugin_hints_overlap`.
+- **Índice de evolução mais justo e modelo `not_found` mais claro.** Lições ativas lidas há 3+ dias que reduziram a taxa de falha pela metade ou mais entram com peso provisório antes de atingir 3,0 falhas esperadas, impedindo que uma única falha inevitável de recurso travado zere um manual inteiro que está funcionando.
+- **Deriva de origem de plugins e agendamentos escalonados.** Detecta `drift_plugin_provenance` nos recibos `plugin-check` do Hermes (só nomes seguros, conferidos no disco), espalha os minutos do cron semanal em perfis nomeados, diferencia `config não lida` de `desligado` no `fleet` avulso e protege leituras de `config.yaml` entre perfis em escopos fixos.
+- **Painel web e português refinados.** Editor de `overlay_pins` em **Configurações**, busca instantânea em **Lições** e **Propostas**, suporte a `_itálico_`, contagem separada de plugins integrados do Hermes, `-p <perfil>` nos comandos de perfis nomeados e plurais revisados em português.
 
 Cada mudança: [Mudanças](CHANGELOG.pt-BR.md).
 

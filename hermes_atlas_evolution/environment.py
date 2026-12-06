@@ -862,9 +862,12 @@ def _scope(function, functions, constants, depth: int = 0) -> tuple[str, set[str
             if isinstance(callee, ast.Attribute) and callee.attr == "get" and isinstance(callee.value, ast.Name) \
                     and callee.value.id in constants and node.args and _toolish(node.args[0]):
                 only |= constants[callee.value.id]
-            elif depth < 2 and isinstance(callee, ast.Name) and callee.id in functions \
+            elif depth < 2 and ((isinstance(callee, ast.Name) and callee.id in functions)
+                                or (isinstance(callee, ast.Attribute) and isinstance(callee.value, ast.Name)
+                                    and callee.value.id in ("self", "cls") and callee.attr in functions)) \
                     and any(_toolish(argument) for argument in node.args):
-                kind, names = _scope(functions[callee.id], functions, constants, depth + 1)
+                target_fn = functions[callee.id if isinstance(callee, ast.Name) else callee.attr]
+                kind, names = _scope(target_fn, functions, constants, depth + 1)
                 if kind == "only":
                     only |= names
                 elif kind == "except":
@@ -952,6 +955,23 @@ def _python_files(folder: Path) -> list[Path]:
     return found[:SOURCE_FILES_MAX]
 
 
+def _resolve_callback(node, functions, depth: int = 0):
+    """The AST function or lambda registered for a hook, unwrapping wrapper calls such as `measured("hook", fn)` while
+    leaving zero-argument factory calls (`make()`) unresolved."""
+    if isinstance(node, ast.Lambda):
+        return node
+    if isinstance(node, ast.Name):
+        return functions.get(node.id)
+    if isinstance(node, ast.Attribute):
+        return functions.get(node.attr)
+    if depth < 2 and isinstance(node, ast.Call):
+        for arg in (*reversed(node.args), *(kw.value for kw in reversed(node.keywords))):
+            found = _resolve_callback(arg, functions, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
 def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
     """What a plugin's Python source registers, without running it:
     {hook: {"scope": "only" | "except" | "any", "tools": [...], "rewrites": bool}}. `ctx.register_hook("hook", f)`
@@ -999,8 +1019,12 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
     # Parse only what matters: the files that register hooks, then the files that define the functions they register
     # (and the module-level constants beside them). Text search first; `ast` only on those files.
     registering = [(name, text) for name, text in texts if "hook" in text and "register" in text]
+    joined_reg = "\n".join(text for _name, text in registering)
     wanted = set(re.findall(r"_?(?:register\w*hook\w*)\s*\([^)]*?[\"'](?:pre|post|on|transform)_[a-z_]+[\"']\s*,\s*"
-                            r"(?:[\w.]+\.)?(\w+)", "\n".join(text for _name, text in registering)))
+                            r"(?:[\w.]+\.)?(\w+)", joined_reg))
+    # Wrapper calls like `measured("transform_tool_result", plugin.with_lesson)` pass the real callback after the name.
+    wanted.update(re.findall(r"_?(?:register\w*hook\w*)\s*\([^;\n]*?[\"'](?:pre|post|on|transform)_[a-z_]+[\"'][^;\n]*?,\s*"
+                             r"\w[\w.]*\([^)\n]*?,\s*(?:[\w.]+\.)?(\w+)\s*\)", joined_reg))
     chosen = {name for name, _text in registering}
     for name, text in texts:
         if name not in chosen and any(re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(function)}\s*\(", text, re.M)
@@ -1042,9 +1066,7 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
             else:
                 continue
             hook = argument.value
-            function = (callback if isinstance(callback, ast.Lambda)
-                        else functions.get(callback.id) if isinstance(callback, ast.Name)
-                        else functions.get(callback.attr) if isinstance(callback, ast.Attribute) else None)
+            function = _resolve_callback(callback, functions)
             entry = hooks.setdefault(hook, {"scopes": [], "rewrites": False})
             if function is None:
                 entry["scopes"].append(("unknown", set()))   # registered with a callback the source does not show

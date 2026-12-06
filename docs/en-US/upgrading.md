@@ -52,6 +52,14 @@ If a profile still has the plugin under its old name `hermes-evolution`, run `he
 
 Version notes: [CHANGELOG](../../CHANGELOG.md).
 
+## Updating to 0.14.2
+
+Update every profile (`hermes -p default evolution update --all` or `sh install.sh --all --yes --restart`) and restart the gateway and dashboard once. Nothing to migrate by hand.
+
+- **Bogus `plugin_transform_unclear` proposals expire automatically** on the next environment scan (`hermes -p default evolution environment scan` or the next background pass).
+- **Hook timeouts and prompt reads** apply immediately after restarting the gateway (`35 ms` on hook observers, `250 ms` read-only `mode=ro` on `playbook_section`).
+- **`overlay_pins`** can now also be edited directly from the dashboard's **Settings** tab alongside `hermes config set`.
+
 ## Updating to 0.14.0
 
 Update every profile as above and **restart the gateway once**: a gateway started by a launcher of its own (one that

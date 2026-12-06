@@ -222,10 +222,15 @@ def _open_once(path: Path, timeout: float, **options) -> sqlite3.Connection:
         _ensure_additive(connection, path)
         # A newer version of the plugin only ever adds tables and columns, so a database it upgraded still
         # works here after a downgrade: what this version reads and writes is all still there.
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute("PRAGMA journal_mode=WAL")
+        busy_ms = max(0, int(round(float(timeout) * 1000)))
+        connection.execute(f"PRAGMA busy_timeout={busy_ms}")
+        key = os.fspath(path)
+        if key not in _WAL_READY:
+            mode = str((connection.execute("PRAGMA journal_mode=WAL").fetchone() or [""])[0]).lower()
+            connection.execute(f"PRAGMA journal_size_limit={JOURNAL_LIMIT_BYTES}")
+            if mode == "wal":
+                _WAL_READY.add(key)
         connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute(f"PRAGMA journal_size_limit={JOURNAL_LIMIT_BYTES}")
         if sys.platform == "darwin":
             # macOS fsync does not order writes: a checkpoint cut by a shutdown can leave half-written pages.
             # Hermes forces full syncs there for its own state.db (hermes_state_wal.py); so does this database.
@@ -241,6 +246,7 @@ def _open_once(path: Path, timeout: float, **options) -> sqlite3.Connection:
 
 
 _ADDITIVE_READY: set[str] = set()
+_WAL_READY: set[str] = set()
 
 
 def _ensure_additive(connection: sqlite3.Connection, path: Path) -> None:
@@ -265,15 +271,42 @@ def _ensure_additive(connection: sqlite3.Connection, path: Path) -> None:
     _ADDITIVE_READY.add(key)
 
 
+def _open_readonly(path: Path, timeout: float) -> sqlite3.Connection:
+    connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    try:
+        connection.row_factory = sqlite3.Row
+        busy_ms = max(0, int(round(float(timeout) * 1000)))
+        connection.execute(f"PRAGMA busy_timeout={busy_ms}")
+        if sys.platform != "darwin":
+            connection.execute("PRAGMA temp_store=MEMORY")
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
 @contextmanager
-def database(home: Path, *, observer: bool = False, timeout: float = 2):
+def database(home: Path, *, observer: bool = False, timeout: float = 5.0, readonly: bool = False):
     """Open the profile database. Hook callers share one connection per process. `timeout`: the busy wait of
-    a connection of its own (a reader on a hook path passes a short one)."""
+    a connection of its own (a reader on a hook path passes a short one). `readonly`: fast read-only connection once
+    the schema is ready, avoiding WAL header locks and close-time checkpoints."""
     if observer:
         with _observer(home).session() as connection:
             yield connection
         return
-    connection = _open(_database_path(home), timeout)
+    path = _database_path(home)
+    if readonly and os.fspath(path) in _ADDITIVE_READY and path.is_file():
+        try:
+            ro_conn = _open_readonly(path, timeout)
+        except (sqlite3.Error, OSError, ValueError):
+            ro_conn = None
+        if ro_conn is not None:
+            try:
+                yield ro_conn
+                return
+            finally:
+                ro_conn.close()
+    connection = _open(path, timeout)
     try:
         with connection:
             yield connection

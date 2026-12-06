@@ -188,6 +188,8 @@ def plugins(home: Path, *, own_transform: bool = True) -> dict | None:
     from .experience import label
 
     enabled = sorted((row for row in rows if row.get("enabled") is True), key=lambda row: str(row.get("key") or ""))
+    has_source = any(isinstance(row.get("source"), str) and row["source"] for row in enabled)
+    user_enabled = (sum(1 for row in enabled if row.get("source") != "bundled") if has_source else None)
     errors, undeclared, overlaps = [], [], {}
     for row in enabled:
         key = label(str(row.get("key") or row.get("name") or "")[:96], fallback="plugin")
@@ -202,8 +204,11 @@ def plugins(home: Path, *, own_transform: bool = True) -> dict | None:
             if hooks and hook in hooks and not (hook == "transform_tool_result" and not own_transform
                                                 and str(row.get("name") or key) == _SELF):
                 overlaps.setdefault(hook, []).append(key)
-    return {"enabled": len(enabled), "errors": errors, "undeclared": undeclared,
-            "overlaps": {hook: names for hook, names in overlaps.items() if len(names) > 1}}
+    result = {"enabled": len(enabled), "errors": errors, "undeclared": undeclared,
+              "overlaps": {hook: names for hook, names in overlaps.items() if len(names) > 1}}
+    if user_enabled is not None:
+        result["user_enabled"] = user_enabled
+    return result
 
 
 def external(conn, *, now: float, days: int = RADAR_DAYS) -> dict:

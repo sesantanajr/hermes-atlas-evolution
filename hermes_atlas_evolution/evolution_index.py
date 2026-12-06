@@ -55,11 +55,23 @@ def parts(conn, *, now: float, care: dict | None = None, system: dict | None = N
         AND kind IN ('correction','reask')""", (start, end)).fetchone()[0]
     # Active lessons by their latest verdict, and those retired within the window by the verdict they had: counting
     # the active ones only would drop every failure the week it is retired, and the part would only ever rise.
+    # Active lessons not yet formally judged (`verdict IS NULL`) that have been read for at least 3 days and cut their
+    # failure rate by half or more contribute half weight (capped at 85 until at least one lesson is formally effective),
+    # so a healthy playbook awaiting 3.0 expected failures is not scored 0/100 by one unpreventable failure.
     judged = dict(conn.execute("""SELECT verdict, COUNT(*) FROM lesson WHERE verdict IN ('effective','ineffective')
         AND (status='active' OR status='retired' AND updated >= ?) GROUP BY verdict""",
                                (now - WINDOW_DAYS * 86_400,)).fetchall())
+    helping = conn.execute("""SELECT COUNT(*) FROM lesson
+        WHERE status='active' AND verdict IS NULL AND (shown > 0 OR hints > 0)
+          AND activated IS NOT NULL AND ? - activated >= 3 * 86400
+          AND rate_before IS NOT NULL AND rate_after IS NOT NULL AND rate_before > 0
+          AND rate_after <= 0.5 * rate_before""", (now,)).fetchone()[0]
+    effective = judged.get("effective", 0)
+    ineffective = judged.get("ineffective", 0)
+    lessons_weight = effective + ineffective + 0.5 * helping
     found = {"tools": None, "turns": None, "you": None, "lessons": None, "health": None,
-             "sample": {"tool_calls": calls, "turns": turns, "lessons_judged": sum(judged.values())}}
+             "sample": {"tool_calls": calls, "turns": turns, "lessons_judged": effective + ineffective,
+                        "lessons_helping": helping}}
     if calls >= MIN_TOOL_CALLS:
         # 10% of calls failing is 75, 40% is 0: some failures are normal work (a search with no match, a path
         # tried), so the scale is about the agent's waste, not perfection
@@ -67,8 +79,9 @@ def parts(conn, *, now: float, care: dict | None = None, system: dict | None = N
     if turns >= MIN_TURNS:
         found["turns"] = _clamp(100 - 2.5 * (100.0 * failed / turns) - 1.0 * (100.0 * slow / turns))
         found["you"] = _clamp(100 - 3 * (100.0 * corrections / turns))   # 10 per 100 turns is 70
-    if sum(judged.values()) >= MIN_JUDGED:
-        found["lessons"] = _clamp(100.0 * judged.get("effective", 0) / sum(judged.values()))
+    if lessons_weight >= MIN_JUDGED:
+        raw_lessons = _clamp(100.0 * (effective + 0.5 * helping) / lessons_weight)
+        found["lessons"] = min(85, raw_lessons) if effective == 0 and helping > 0 else raw_lessons
     codes = []
     for check in (care, system):
         if isinstance(check, dict) and isinstance(check.get("findings"), list):

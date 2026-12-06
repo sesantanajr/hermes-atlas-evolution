@@ -27,7 +27,7 @@ NATIVE_HOOKS = ("subagent_start", "post_compaction")
 CLI_HELP = "Atlas Evolution: lessons, health and care of every profile · Lições, saúde e cuidado de todos os perfis"
 SETTINGS_CHECK_SECONDS = 30   # how often a hook or the clock may look for a change of the settings
 RELOAD_KEYS = ("runtime_guard", "tool_hints")   # these decide which hooks are registered: next load of the plugin
-PLAYBOOK_TTL_SECONDS = 30   # the playbook as rendered is reused this long
+PLAYBOOK_TTL_SECONDS = 60   # the playbook as rendered is reused this long
 PLAYBOOK_BUSY_SECONDS = 0.25   # the lessons section reads on the prompt path: a busy database leaves it empty
 
 
@@ -69,12 +69,20 @@ def _read_hermes_config(home: Path) -> dict | None:
     if callable(loader):
         from .autopilot import pinned_profile
 
+        unpinned = object()
         try:
             with pinned_profile(home):
-                data = loader()
+                get_path = getattr(module, "get_config_path", None)
+                # In a hosted/pooled scope that refuses switching profiles (ScopeSwitchRefused), `get_config_path()`
+                # stays on the host's own profile instead of `home`: never read another profile's config as `home`'s.
+                if callable(get_path) and Path(get_path()).resolve() != (Path(home) / "config.yaml").resolve():
+                    data = unpinned
+                else:
+                    data = loader()
         except Exception:
             return None
-        return data if isinstance(data, dict) else None
+        if data is not unpinned:
+            return data if isinstance(data, dict) else None
     try:
         import yaml
     except ImportError:
@@ -775,13 +783,19 @@ class _Plugin:
             if cached is not None and 0 <= time.monotonic() - cached[0] < PLAYBOOK_TTL_SECONDS:
                 text, shown = cached[1], list(cached[2])
             else:
-                # Its own connection: WAL readers never wait for a writer. The short busy wait bounds the rare
-                # one-time schema step, so a prompt is never held up by this section; a busy database leaves it empty.
-                with database(self.home, timeout=PLAYBOOK_BUSY_SECONDS) as conn:
-                    text = playbook.playbook(conn, lang=self.lang, chosen=shown, templates_only=others)
+                # Its own read-only connection once the schema is ready: WAL readers never wait for a writer or trigger
+                # a checkpoint on close. When the active lessons' count and last update are unchanged, the cached text
+                # is reused without running the correlated failure subqueries again.
+                with database(self.home, timeout=PLAYBOOK_BUSY_SECONDS, readonly=True) as conn:
+                    rev = conn.execute("SELECT COUNT(*), COALESCE(MAX(updated), 0) FROM lesson WHERE status='active'").fetchone()
+                    rev_key = (int(rev[0]), float(rev[1])) if rev else None
+                    if cached is not None and len(cached) >= 4 and cached[3] == rev_key:
+                        text, shown = cached[1], list(cached[2])
+                    else:
+                        text = playbook.playbook(conn, lang=self.lang, chosen=shown, templates_only=others)
                 with self.recent_lock:
                     if generation == self._playbook_generation:   # nothing changed the lessons meanwhile
-                        self._playbook[key] = (time.monotonic(), text, tuple(shown))
+                        self._playbook[key] = (time.monotonic(), text, tuple(shown), rev_key)
             session = info.get("session_id")
             if isinstance(session, str) and session:
                 with self.recent_lock:

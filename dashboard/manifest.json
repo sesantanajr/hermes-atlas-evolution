@@ -3,7 +3,7 @@
   "label": "Evolution",
   "description": "What this profile learned, what waits for you, what the plugin did by itself, every profile in one view, what the last Hermes update left behind, and the health of Hermes and of the system, in plain words. With a dashboard login you decide here, for every profile. Without one, the same in the terminal: hermes evolution.",
   "icon": "Sparkles",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "tab": { "path": "/evolution", "position": "after:skills" },
   "entry": "dist/index.js",
   "css": "dist/style.css",
