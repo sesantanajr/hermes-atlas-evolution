@@ -192,7 +192,8 @@ def gateway_state(root: Path) -> dict:
     version = data.get("code_version")
     return {"pid": data.get("pid") if type(data.get("pid")) is int else None,
             "state": str(data.get("gateway_state") or "")[:20] or None,
-            "version": version if isinstance(version, str) and re.fullmatch(r"\d+(?:\.\d+){1,3}", version) else None,
+            "version": version if isinstance(version, str)
+            and re.fullmatch(r"\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]{1,40})?", version) else None,
             "active_agents": data.get("active_agents") if type(data.get("active_agents")) is int else None}
 
 

@@ -560,9 +560,12 @@ def repair_gateway(home: Path, *, now: float, deadline: float | None = None, hos
         return None   # systemd units: Linux only (`host` replaces the machine's commands and files)
     from . import decisions, hermes_care, system_update
     from .admin import profile_name
+    from .autopilot import hermes_updating
     from .environment import lead, root_of
     from .experience import experience
 
+    if host is None and hermes_updating(home):
+        return None
     if lead(root_of(Path(home)), now=now) not in (None, profile_name(home)):
         return None
     with experience(home) as conn:
@@ -633,8 +636,11 @@ def reclaim(home: Path, *, now: float, runner=None, timeout: int | None = None, 
     it sweeps can be read (hermes_care.gc_blocked). `host`: the machine whose units are read. Recorded in the
     history (nothing to undo: Hermes fetches a version again if something asks for it)."""
     from . import decisions, hermes_care
+    from .autopilot import hermes_updating
     from .experience import experience
 
+    if runner is None and host is None and hermes_updating(home):
+        return None
     with experience(home) as conn:
         row = conn.execute("SELECT value FROM cursor WHERE key='care_check'").fetchone()
         last = conn.execute("SELECT value FROM cursor WHERE key='auto_gc'").fetchone()

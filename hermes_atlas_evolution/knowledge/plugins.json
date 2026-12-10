@@ -1,17 +1,125 @@
 {
-  "_about": "What Atlas Evolution knows about well-known Hermes plugins beyond Hermes' own catalog. role: the job a plugin does; exclusive: only one plugin of a profile should do it; protect: never the one the plugin suggests turning off; transforms: tools whose results it changes when static parsing is not needed. Verified against each plugin's source.",
+  "_about": "What Atlas Evolution knows about well-known Hermes and Atlas plugins beyond Hermes' own catalog. role: the job a plugin does; exclusive: only one plugin of a profile should do it; protect: never the one the plugin suggests turning off; transforms: tools whose results it changes via transform_tool_result; outcomes: tools whose execution it intercepts via pre_tool_call outcome; rewriter_binaries: external binaries its terminal rewrite invokes. Verified against each plugin's source.",
   "plugins": {
-    "security-guidance": {"role": "security", "protect": true, "transforms": ["write_file", "patch", "skill_manage"],
+    "security-guidance": {
+      "role": "security",
+      "protect": true,
+      "transforms": ["write_file", "patch", "skill_manage"],
       "summary_en": "Bundled with Hermes: appends a security warning to file writes whose new content matches known-dangerous patterns (pickle.load, eval, verify=False, ...).",
-      "summary_pt": "Vem com o Hermes: junta um aviso de segurança à gravação de arquivo quando o conteúdo novo tem padrões perigosos conhecidos (pickle.load, eval, verify=False, ...)."},
-    "rtk-rewrite": {"role": "terminal_rewrite", "exclusive": true,
+      "summary_pt": "Vem com o Hermes: junta um aviso de segurança à gravação de arquivo quando o conteúdo novo tem padrões perigosos conhecidos (pickle.load, eval, verify=False, ...)."
+    },
+    "disk-cleanup": {
+      "role": "disk_hygiene",
+      "protect": true,
+      "summary_en": "Bundled with Hermes: automatic retention pruning of old session logs and temporary runtime artifacts.",
+      "summary_pt": "Vem com o Hermes: limpeza automática por retenção de logs antigos de sessão e artefatos temporários."
+    },
+    "rtk-rewrite": {
+      "role": "terminal_rewrite",
+      "exclusive": true,
+      "outcomes": ["terminal"],
+      "rewriter_binaries": ["rtk"],
       "summary_en": "Rewrites terminal commands through RTK so command output costs fewer tokens.",
-      "summary_pt": "Reescreve os comandos do terminal pelo RTK para a saída dos comandos gastar menos tokens."},
-    "skill-retrieval": {"role": "skill_search",
+      "summary_pt": "Reescreve os comandos do terminal pelo RTK para a saída dos comandos gastar menos tokens."
+    },
+    "atlas-rtk": {
+      "role": "terminal_rewrite",
+      "exclusive": true,
+      "outcomes": ["terminal"],
+      "rewriter_binaries": ["rtk"],
+      "summary_en": "Atlas RTK v2: rewrites high-volume CLI commands through RTK for token-compact terminal output.",
+      "summary_pt": "Atlas RTK v2: reescreve comandos de alto volume no terminal pelo RTK para economizar tokens na saída."
+    },
+    "atlas-token-cache": {
+      "role": "token_cache",
+      "exclusive": true,
+      "transforms": ["terminal", "read_file", "search_files"],
+      "outcomes": ["terminal", "read_file", "search_files", "patch", "write_file", "browser_snapshot"],
+      "summary_en": "Atlas Token Cache: deduplicates repeated file reads, searches, and read-only terminal outputs within a session without touching write_file or patch results.",
+      "summary_pt": "Atlas Token Cache: deduplica leituras repetidas de arquivos, buscas e saídas somente-leitura no terminal na mesma sessão, sem alterar resultados de write_file ou patch."
+    },
+    "atlas-jev-research": {
+      "role": "research_cache",
+      "outcomes": ["web_search", "web_extract"],
+      "summary_en": "Atlas JEV Research: accelerates and caches web search and extraction workflows.",
+      "summary_pt": "Atlas JEV Research: acelera e armazena em cache fluxos de busca e extração na web."
+    },
+    "atlas-memoria": {
+      "role": "memory_vault",
+      "protect": true,
+      "summary_en": "Atlas Memoria: persistent structured long-term memory and recall tools alongside Hermes' built-in MEMORY.md.",
+      "summary_pt": "Atlas Memoria: memória estruturada persistente de longo prazo e ferramentas de busca ao lado do MEMORY.md nativo do Hermes."
+    },
+    "atlas-intelligent-ui": {
+      "role": "adaptive_ui",
+      "protect": true,
+      "summary_en": "Atlas Intelligent UI: adaptive response formatting, visual structure, and dashboard insights for Hermes.",
+      "summary_pt": "Atlas Intelligent UI: formatação adaptativa de respostas, estrutura visual e painel inteligente para o Hermes."
+    },
+    "atlas-biblioteca": {
+      "role": "document_library",
+      "summary_en": "Atlas Biblioteca: indexed reference library and document retrieval tools for Hermes profiles.",
+      "summary_pt": "Atlas Biblioteca: biblioteca indexada de referência e busca documental para perfis do Hermes."
+    },
+    "atlas-phoenix": {
+      "role": "resilience",
+      "protect": true,
+      "summary_en": "Atlas Phoenix: turn recovery, resilience diagnostics, and watchdog helpers for long-running Hermes deployments.",
+      "summary_pt": "Atlas Phoenix: recuperação de turnos, diagnósticos de resiliência e supervisão para instalações Hermes de longa duração."
+    },
+    "skill-retrieval": {
+      "role": "skill_search",
       "summary_en": "Indexes skills and retrieves the most relevant ones per turn so large skill libraries stay fast.",
-      "summary_pt": "Indexa as skills e busca as mais relevantes por turno para bibliotecas grandes de skills continuarem rápidas."},
-    "hermes-atlas-evolution": {"role": "self", "protect": true,
+      "summary_pt": "Indexa as skills e busca as mais relevantes por turno para bibliotecas grandes de skills continuarem rápidas."
+    },
+    "advanced-delegation": {
+      "role": "delegation_routing",
+      "summary_en": "Routes delegated subagents across specialized Hermes profiles (profile_routes) and tool budgets.",
+      "summary_pt": "Roteia subagentes delegados entre perfis especializados do Hermes (profile_routes) e limites de ferramentas."
+    },
+    "agentmemory": {
+      "role": "memory_provider",
+      "protect": true,
+      "summary_en": "External semantic memory provider plugin integrated with Hermes' memory subsystem.",
+      "summary_pt": "Plugin provedor de memória semântica externa integrado ao subsistema de memória do Hermes."
+    },
+    "hermes-security": {
+      "role": "security",
+      "protect": true,
+      "summary_en": "Security policy enforcement and runtime inspection plugin for Hermes tools and prompts.",
+      "summary_pt": "Plugin de política de segurança e inspeção em tempo de execução para ferramentas e prompts do Hermes."
+    },
+    "openshell": {
+      "role": "sandbox_runtime",
+      "summary_en": "Isolated shell execution backend and policy sandbox for Hermes terminal tasks.",
+      "summary_pt": "Ambiente isolado de execução de shell e sandbox de políticas para tarefas de terminal no Hermes."
+    },
+    "nvidia-switchyard": {
+      "role": "model_routing",
+      "summary_en": "Dynamic model routing and inference orchestration across NVIDIA and cloud endpoints.",
+      "summary_pt": "Roteamento dinâmico de modelos e orquestração de inferência entre endpoints NVIDIA e nuvem."
+    },
+    "fish-audio": {
+      "role": "voice_tts",
+      "summary_en": "Text-to-speech and expressive voice synthesis integration powered by Fish Audio.",
+      "summary_pt": "Integração de síntese de voz expressiva (TTS) com Fish Audio."
+    },
+    "langfuse": {
+      "role": "llm_tracing",
+      "summary_en": "Open-source LLM tracing, token cost telemetry, and span export to Langfuse.",
+      "summary_pt": "Rastreamento de chamadas LLM, telemetria de tokens e exportação de traces para o Langfuse."
+    },
+    "hermes-mobile-app-connector": {
+      "role": "mobile_bridge",
+      "protect": true,
+      "summary_en": "Encrypted bridge connecting the Hermes Mobile companion app to the local or VPS Hermes gateway.",
+      "summary_pt": "Ponte criptografada que conecta o aplicativo móvel do Hermes ao gateway local ou em VPS."
+    },
+    "hermes-atlas-evolution": {
+      "role": "self",
+      "protect": true,
       "summary_en": "This plugin: zero-conflict self-improvement, fleet health, post-update drift detection, and reversible care.",
-      "summary_pt": "Este plugin: automelhoria zero-conflito, saúde da frota, detecção de deriva pós-atualização e cuidado reversível."}
+      "summary_pt": "Este plugin: automelhoria zero-conflito, saúde da frota, detecção de deriva pós-atualização e cuidado reversível."
+    }
   }
 }

@@ -297,6 +297,28 @@ def _lower_priority() -> None:
         pass
 
 
+def hermes_updating(home: Path) -> bool:
+    """True while `hermes update` holds an update marker or the multiplex gateway is in polite `draining` mode."""
+    try:
+        from .environment import root_of
+        from .fleet import gateway_state
+
+        root = root_of(Path(home))
+        if gateway_state(root).get("state") == "draining":
+            return True
+        now = time.time()
+        for marker in (".hermes-update.lock", ".hermes-updating", ".update.lock"):
+            path = root / marker
+            try:
+                if path.exists() and now - path.stat().st_mtime < 1800:
+                    return True
+            except OSError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
 class Autopilot:
     """Run `run()` at most once per interval for the profile, in a daemon thread started by `poke()`."""
 
@@ -410,7 +432,12 @@ class Autopilot:
         if not self.interval_s or not self.claims or self._stop.is_set():
             return False
         moment = self.clock()
-        if moment < self._due or not self._lock.acquire(blocking=False):
+        if moment < self._due:
+            return False
+        if hermes_updating(self.home):
+            self._due = moment + CHECK_SECONDS
+            return False
+        if not self._lock.acquire(blocking=False):
             return False
         try:
             if moment < self._due or (self._thread is not None and self._thread.is_alive()):

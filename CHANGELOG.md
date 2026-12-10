@@ -2,6 +2,92 @@
 
 *Other languages: [Português (Brasil)](CHANGELOG.pt-BR.md) · [Español](CHANGELOG.es.md).*
 
+## 0.14.3
+
+A comprehensive cross-version architecture, latency, causal-learning, zero-conflict, and security upgrade built from a
+full source audit of **Hermes Agent `0.23.1` → `0.23.6` → `1.0.0` ("The Olympus Release")** alongside a live 11-profile
+production VPS running Python 3.14, sibling Atlas plugins (`atlas-token-cache`, `atlas-rtk`, `atlas-jev-research`,
+`atlas-memoria`, `atlas-intelligent-ui`, `atlas-biblioteca`, `atlas-phoenix`, `rime`), and the 2,972-entry Hermes plugin
+catalog.
+
+### Sub-Millisecond Hook Latency & SQLite Batching (`operations.py`, `integration.py`, `selfcost.py`, `status.py`)
+
+- **Eliminated the `1.79 s` cold AST stall on `transform_tool_result` (`integration.py`).** `register()` now prewarms
+  `compute_later_transforms()` on `_preload`'s background daemon thread immediately after startup, while `with_lesson`
+  yields conservatively (`return None`, deferring the hint to the next `pre_llm_call`) whenever config parsing is unread
+  or a later enabled plugin lacks static transform metadata—guaranteeing zero synchronous AST parsing on live turns.
+- **Optimistic savepoint-free batching, leader-follower drain, and `8 ms` hook budgets (`operations.py`).** Observer
+  writes now execute inside a single `BEGIN IMMEDIATE` transaction without per-item `SAVEPOINT`/`RELEASE` pairs on the
+  common path (falling back to savepoint isolation only on error), drain queued follower items before releasing the
+  observer lock, flush deferred items asynchronously via `_drain_soon`, use `PRAGMA synchronous=NORMAL` on Linux/Windows
+  WAL connections (`FULL` preserved on macOS), and tighten `OBSERVER_BUSY_SECONDS` to `8 ms` (`3 ms` lock wait).
+- **Prompt & status read-path consolidation (`integration.py`, `status.py`, `dashboard/plugin_api.py`, `selfcost.py`).**
+  Cached `_owner_lessons` per language alongside `_playbook`, fast-pathed `_NOTICE_SHOWN_DAY` in memory once shown for
+  the current UTC day, consolidated `status.build` and `/api/plugins/hermes-atlas-evolution/snapshot` onto a single
+  read-only SQLite connection (adopting fresher lead-profile `system_check` readings across secondary profiles), and
+  made `selfcost.summary` safe on `readonly=True` connections when stale PID entries exist.
+- **Pure-stdlib YAML fallback (`yaml_lite.py`).** Standalone CLI/system invocations outside Hermes' venv now parse
+  nested `config.yaml` and `plugin.yaml` mappings, lists, scalars, and block strings cleanly without `PyYAML`.
+
+### Hermes Agent 1.0 Deep Integration & Multiplex Lineage (`integration.py`, `doctor.py`, `autopilot.py`, `hermes_care.py`)
+
+- **Process-wide multiplex lineage & `state.db` auto-resume resolution (`integration.py`).** A process-wide registry
+  keyed by `root_of(home)` propagates parent owner/stranger session lineage across Hermes 1.0's single-process multiplex
+  gateway and `advanced-delegation` `profile_routes` worker profiles, falling back to a read-only `state.db` query
+  (`_state_db_parent` / `_state_db_session`) when `delegation.auto_resume` resumes a subagent after a gateway restart—never
+  leaking owner lessons into stranger sessions.
+- **Continued Inbox routines & multimodal user turns (`integration.py`, `signals.py`).** Automated `cron` and `subagent`
+  turns no longer taint a session into `self.strangers`, allowing owner lessons to inject cleanly when an owner
+  continues an Inbox routine interactively, while `FeedbackSensor` extracts text from multimodal content-block lists,
+  ignores `"Your run was stopped by "` synthetic messages, and treats the first human reply after a `cron` turn as a
+  fresh baseline rather than a false correction.
+- **Polite drain & Hermes 1.0 doctor checks (`autopilot.py`, `doctor.py`, `hermes_care.py`).** Autopilot defers
+  gracefully during `hermes update` polite drain (`gateway_state: "draining"` or `.updating` markers), `doctor.py`
+  recognizes Hermes 1.0 checks (`custom_providers`, `retired_session_reset`, `dashboard_sign_in`), isolates missing tool
+  API keys strictly to `tool_keys`, skips host-only checks on secondary profiles, opens `state.db` read-only via URI
+  (Hermes Rule HX015), and checks `/proc/<pid>/fd` on Linux OverlayFS/containers so live gateway locks are never
+  misclassified as stale.
+
+### Smarter Causal & Statistically Sound Learning Engine (`signals.py`, `lessons.py`, `reflector.py`, `memory_care.py`, `skill_health.py`, `experiments.py`, `proposals.py`)
+
+- **Causal error→recovery tracking & cleaner signal classification (`signals.py`, `reflector.py`).** `TurnTracker` now
+  records intra-turn causal recoveries (`recovery_daily`: a failing tool signature followed in the same turn by a
+  succeeding call to the same tool and its peeled CLI program), prioritizing causally solved failures in `reflector.py`
+  and passing structured `recovered_in_same_turn` / `succeeding_program` hints. Benign `grep`/`egrep`/`fgrep`/`rg`/
+  `diff`/`cmp` exit code `1` ("no matches" / "files differ") is no longer counted as a tool error (exit `>= 2` still is),
+  `command_failed` hints are scoped by program (`git_exit_128`, `rg_exit_2`), `_parts` accepts both `dict` and JSON
+  string results, and `manage_connections` joins `NOT_LATENCY`.
+- **Prompt-cache-safe ordering, statistical evaluation fixes & concise templates (`lessons.py`).** Active playbook and
+  owner lessons now render in deterministic `lesson.id` order after top-K selection so `prompt_caching.cache_ttl: auto`
+  prefixes never thrash when failure counters tie. `lessons.evaluate()` now persists provisional `rate_before`,
+  `rate_after`, and `basis` while `verdict` is `None` (unlocking `evolution_index` `lessons_helping`), recovers same-day
+  pre-activation baselines without overlap, guards legacy `before <= 0` from false `ineffective` verdicts, exposes
+  `basis` in `listing()`, keeps `failures_in_owner_turns <= failures_seen`, detects `rewriter_binaries` (`atlas-rtk`,
+  `rtk-rewrite`) directly from `knowledge/plugins.json`, and keeps `blocked_by_policy` under `MAX_LESSON_LENGTH` (`240`
+  chars) even for long MCP tool names.
+- **Memory contradiction & threat scanning, stratified skills, and confounding (`memory_care.py`, `skill_health.py`, `experiments.py`, `proposals.py`).**
+  `memory_care.review` flags single-value numeric contradictions (`conflict`, `0` automatic token savings, never
+  auto-dropped), `memory_care.restore` checks Hermes 1.0's `_scan_memory_content` threat scanner (`unsafe_content`),
+  `skill_outcomes` stratifies skill failure delta against tool-using turns (`with_tools`), and `experiments` marks
+  simultaneous bursts (`concurrent >= 5`) as `confounded` so `proposals` downgrades `config_review` to `low` risk.
+
+### Zero-Conflict Ecosystem Scanner, Security Hardening & Modernized UI (`environment.py`, `guard.py`, `menu.py`, `dashboard/`)
+
+- **Zero false-positive overlaps (`environment.py`, `knowledge/`).** Added `BoolOp(Or/And)` tool-guard parsing,
+  flattened `elif` chains, non-tainting `_toolish(node.value)` alias detection, keyword `register_hook`, all 51 Hermes
+  1.0 hooks (`FIRST_WINS` `transform_api_error_classification` and `pre_verify`), frontmatter `name` lookup + fail-closed
+  corrupt `.usage.json` + `.hub/lock.json` & `plan` skill exclusions, SemVer 2.0 prerelease comparison, and expanded
+  verified metadata in `knowledge/plugins.json` and `obsolete.json`.
+- **Runtime guard hardening (`guard.py`).** Added quote-aware balanced-parenthesis `$(...)` extraction, allowed benign
+  `kill -0` / `kill -s 0` liveness probes, blocked inline interpreter (`python -c`, `node -e`, `ruby -e`, `perl -e`)
+  lethal `kill` and protected-path deletion calls, and blocked agent-invoked mutating `hermes evolution` /
+  `python -m hermes_atlas_evolution` subcommands while keeping read-only status/inspection commands open.
+- **Web Panel & Terminal Menu (`dashboard/dist/`, `menu.py`, `explain.py`).** Added the **Evolution Index 5-part
+  breakdown** progress bars on **Overview**, basis-aware lesson effect badges (`%/call` vs `/day` and live provisional
+  `measuring`), `guardHost` pill, explicit refusal reasons on single proposal `apply`, race-free request sequencing on
+  tab switches, richer Markdown rendering (blockquotes, nested `` **`code`** ``, escaped pipes in tables), and
+  `category/name` targets in `explain`.
+
 ## 0.14.2
 
 An audit of a live multi-profile VPS running 0.14.1 (one gateway, 11 active profiles) uncovered SQLite hook timeouts

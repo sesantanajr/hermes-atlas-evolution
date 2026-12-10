@@ -86,11 +86,13 @@ def hermes_source() -> Path | None:
 
 def _yaml():
     try:
-        import yaml   # Hermes' own environment has it; the standalone runner may not
+        import yaml   # Hermes' own environment has it; the standalone runner uses yaml_lite
 
         return yaml
     except ImportError:
-        return None
+        from . import yaml_lite
+
+        return yaml_lite
 
 
 _CACHE_MEMO: dict = {}

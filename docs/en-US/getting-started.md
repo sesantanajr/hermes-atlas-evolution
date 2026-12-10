@@ -2,13 +2,13 @@
 
 **English** · [Português (Brasil)](../pt-BR/getting-started.md) · [Español](../es/getting-started.md) · [Docs Home](README.md)
 
-Go from zero to an observable, self-improving Hermes fleet in under five minutes.
+Go from zero to an observable, causally self-improving Hermes fleet in under five minutes.
 
 ## 1. Prerequisites
 
-- **Hermes Agent `>= 0.23.1`** (`hermes --version` working in your terminal; verified up to `0.23.6`).
+- **Hermes Agent `>= 0.23.1`** (`hermes --version` working in your terminal; fully optimized through **`1.0.0+` "The Olympus Release"**).
 - `git` (used by Hermes' own plugin installer).
-- Zero Python packages to install — Atlas Evolution uses the Python `3.11–3.14` standard library only.
+- Zero Python packages to install — Atlas Evolution uses the Python `3.11–3.14` standard library only (including a pure-stdlib YAML fallback for standalone CLI runs).
 
 ## 2. Install
 
@@ -44,12 +44,12 @@ sh hermes-atlas-evolution/install.sh --all --yes --install-missing --catalog   #
 
 ## 3. What Happens in the First 10 Minutes
 
-1. **Hot load:** Installing loads the plugin into a running gateway immediately — no restart required.
-2. **14-day history replay:** Two minutes after load (or immediately via `hermes -p default evolution learn`), the first learning pass replays up to 14 days of local `state.db` sessions read-only so your **Evolution Index** and lessons do not start empty.
-3. **Fleet & offline doctor check:** The lead profile (`default`, or the first active profile with the plugin) scans plugins and skills across all profiles and runs Hermes' `hermes doctor` checks offline.
+1. **Hot load & off-thread prewarm:** Installing loads the plugin into a running gateway immediately without restarting, prewarming hook transform metadata in the background so turns experience zero cold stalls.
+2. **14-day history replay:** Two minutes after load (or immediately via `hermes -p default evolution learn`), the first learning pass replays up to 14 days of local `state.db` sessions via read-only URI (`?mode=ro`) so your **Evolution Index** and lessons start populated.
+3. **Fleet & offline doctor check:** The lead profile (`default`, or the first active profile with the plugin) scans plugins and skills across all profiles and runs Hermes' `hermes doctor` checks offline (running host-only checks once on the lead profile).
 4. **Safe default (`assist`):** Only exact word-for-word duplicates between `MEMORY.md` and `USER.md` are cleaned automatically (with a backup copy). Everything else waits as a proposal.
 
-![Interactive 15-screen terminal menu in v0.14.2](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1c5ce608e232f99f1d268dfd50010e8b609aad2d/screenshots/terminal-menu-en.png)
+![Interactive 15-screen terminal menu in v0.14.3](https://raw.githubusercontent.com/sesantanajr/hermes-atlas-evolution/1bf4a7e847ab4507841346a5a75223076589ee05/screenshots/terminal-menu-en.png)
 
 ## 4. Configure Fleet & Ownership
 
@@ -71,7 +71,7 @@ hermes -p default evolution schedule-digest --deliver telegram
 
 ## 5. Decide from Terminal or Dashboard
 
-- **Terminal menu:** Run `hermes -p <profile> evolution` in your own terminal to review waiting lessons (screen 1), open proposals (screen 2), settings (screen 6), environment (screen 14), or fleet (screen 15).
-- **Web dashboard:** Open the **Evolution** tab in Hermes Dashboard or Hermes Desktop (requires dashboard login to approve/change settings; read-only without login).
+- **Terminal menu:** Run `hermes -p <profile> evolution` in your own terminal to review waiting lessons (screen 1), open proposals (screen 2), settings (screen 6), memory repeats and contradictions (screen 8), environment (screen 14), or fleet (screen 15).
+- **Web dashboard:** Open the **Evolution** tab in Hermes Dashboard or Hermes Desktop to inspect the **5-part Evolution Index breakdown**, basis-aware lesson reductions, and fleet status (requires dashboard login to approve/change settings; read-only without login).
 
 Next: [The Evolution Loop & Index](evolution-loop.md) · [Fleet, Health & Server Care](maintenance.md)

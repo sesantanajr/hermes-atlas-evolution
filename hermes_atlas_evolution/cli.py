@@ -2994,14 +2994,26 @@ def execute(args, home: Path, *, runtime_config=None, reflect=None) -> None:
         from .status import decimal_comma
 
         result = decimal_comma(_human(args, result, home, language, runtime_config), language)
-    if isinstance(result, str):
-        # one shape for every command printed (0.12.0); Hermes' own commands for this profile too, except where the
-        # text speaks of other profiles (environment, update)
-        here = None if args.evolution_action in ("environment", "update", "fleet") else gateway_profile(home)
-        result = profile_commands(result, profile, gateway=here)
-        print(result, end="" if result.endswith("\n") else "\n")
-    elif result is not None:
-        print(json.dumps(localize(result, language), indent=2, ensure_ascii=False, allow_nan=False))
+    try:
+        if isinstance(result, str):
+            # one shape for every command printed (0.12.0); Hermes' own commands for this profile too, except where the
+            # text speaks of other profiles (environment, update)
+            here = None if args.evolution_action in ("environment", "update", "fleet") else gateway_profile(home)
+            result = profile_commands(result, profile, gateway=here)
+            print(result, end="" if result.endswith("\n") else "\n")
+        elif result is not None:
+            print(json.dumps(localize(result, language), indent=2, ensure_ascii=False, allow_nan=False))
+        sys.stdout.flush()
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, sys.stdout.fileno())
+            finally:
+                os.close(devnull)
+        except OSError:
+            pass
+        return
     if failed:
         raise SystemExit(1)
 
@@ -3019,22 +3031,23 @@ def _failed(args, result) -> bool:
 
 
 def _standalone_config(home: Path) -> dict:
-    """The profile's config.yaml when a YAML parser is installed. Without one, or when the file cannot be read,
-    the runner uses defaults and marks the configuration as unread: the settings only it holds (who the owner
-    is) are unknown there, not empty."""
+    """The profile's config.yaml when PyYAML is installed, or via the built-in yaml_lite subset parser. When the
+    file cannot be read, the runner uses defaults and marks the configuration as unread."""
     from .evolve import CONFIG_UNREAD
 
     if not (home / "config.yaml").exists():
         return {}
     try:
-        import yaml
+        import yaml as yaml_mod
+        yaml_error = (OSError, ValueError, RecursionError, yaml_mod.YAMLError)
     except ImportError:
-        return {CONFIG_UNREAD: True}
+        from . import yaml_lite as yaml_mod
+        yaml_error = (OSError, ValueError, RecursionError, yaml_mod.YAMLError)
     try:
         with (home / "config.yaml").open("rb") as stream:
             body = stream.read(1_048_577)
-        loaded = yaml.safe_load(body) if len(body) <= 1_048_576 else None
-    except (OSError, ValueError, RecursionError, yaml.YAMLError):
+        loaded = yaml_mod.safe_load(body) if len(body) <= 1_048_576 else None
+    except yaml_error:
         return {CONFIG_UNREAD: True}
     if loaded is None:   # an empty file: Hermes' defaults
         return {}

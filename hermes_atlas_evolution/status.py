@@ -174,11 +174,13 @@ def _iso(stamp) -> str | None:
 
 
 def _sessions(home: Path, *, since: float) -> int | None:
-    path = home / "state.db"
+    from .hermes_care import open_hermes_db_ro
+
+    path = Path(home) / "state.db"
     if not path.is_file():
         return None
     try:
-        source = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=1)
+        source = open_hermes_db_ro(path, timeout=1.0)
         try:
             return source.execute("SELECT COUNT(*) FROM sessions WHERE started_at >= ?", (since,)).fetchone()[0]
         finally:
@@ -191,13 +193,14 @@ def chat_senders(home: Path, *, since: float, owners=(), platforms=()) -> list[d
     """Chat channels of this profile since `since`, read-only from its state.db: per origin (telegram,
     api_server, ...) the sessions, their distinct senders with their session counts, and whether the owner
     settings already cover the channel. Local surfaces, automations and subagents are left out."""
+    from .hermes_care import open_hermes_db_ro
     from .signals import surface_of
 
     path = Path(home) / "state.db"
     if not path.is_file():
         return []
     try:
-        source = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=1)
+        source = open_hermes_db_ro(path, timeout=1.0)
         try:
             rows = source.execute("""SELECT source, user_id, COUNT(*) FROM sessions WHERE started_at >= ?
                 GROUP BY source, user_id ORDER BY COUNT(*) DESC LIMIT 400""", (since,)).fetchall()
@@ -813,16 +816,7 @@ def build(home: Path, *, now: float | None = None, config=None, runtime_config=N
                                    or opts.get("config_unread"))
     if report["config_unread"]:
         attention.insert(0, "config_unread")
-    try:   # changes the running gateway applies only at the next load of the plugin (integration.RELOAD_KEYS)
-        with experience(home) as conn:
-            row = conn.execute("SELECT value FROM cursor WHERE key='settings_reload'").fetchone()
-        waiting = json.loads(row[0]) if row else []
-        report["settings_reload"] = [key for key in waiting if isinstance(key, str) and key.isidentifier()][:8]
-    except (OSError, ValueError, sqlite3.Error):
-        report["settings_reload"] = []
-    if report["settings_reload"]:
-        attention.append("settings_reload")
-    from .operations import recovered
+    from .operations import database as open_db, recovered
 
     report["db_recovered"] = recovered(home, now=time.time() if now is None else now)
     if report["db_recovered"]:
@@ -830,39 +824,92 @@ def build(home: Path, *, now: float | None = None, config=None, runtime_config=N
     report["legacy_notes"] = _legacy_notes(home)
     if report["legacy_notes"]:
         attention.append("legacy_notes")
-    try:   # is the agent getting better (evolution_index), and what the plugin itself costs it (selfcost)
-        from . import evolution_index, selfcost
+    care = system = None
+    report["settings_reload"] = []
+    report["evolution_index"] = report["self_cost"] = report["insights"] = None
+    try:   # one read-only connection for settings_reload, evolution_index, self_cost, insights, care_check and system_check
+        from . import evolution_index, fleet, insights, selfcost
+        from .environment import lead_home, root_of
 
-        with experience(home) as conn:
-            report["evolution_index"] = evolution_index.current(conn, now=now)
-            report["self_cost"] = selfcost.summary(conn, now=now)
+        report["gateway_live"] = fleet.gateway_state(root_of(Path(home)))
     except (OSError, ValueError, sqlite3.Error):
-        report["evolution_index"] = report["self_cost"] = None
-    try:   # why the index moved, a failure far above its usual day, and what to do first (insights)
-        from . import insights
+        report["gateway_live"] = {}
+    report["fleet_health"] = {}
+    try:
+        from . import evolution_index, fleet, insights, selfcost
+        from .environment import lead_home
 
-        with experience(home) as conn:
-            report["insights"] = insights.read(conn, now=now, view=report["evolution_index"])
-    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
-        from logging import getLogger
+        target = lead_home(Path(home)) or Path(home)
+        same_as_lead = Path(target).resolve() == Path(home).resolve()
+        if not same_as_lead and (Path(target) / "evolution" / "evolution.sqlite3").is_file():
+            try:
+                with open_db(target, readonly=True) as lead_conn:
+                    report["fleet_health"] = fleet.stored_health(lead_conn)
+                    lead_sys_row = lead_conn.execute("SELECT value FROM cursor WHERE key='system_check'").fetchone()
+            except (OSError, ValueError, sqlite3.Error):
+                lead_sys_row = None
+        else:
+            lead_sys_row = None
 
-        getLogger(__name__).info("Atlas Evolution could not read the insights: %s", type(error).__name__)
-        report["insights"] = None
+        with open_db(home, readonly=True) as conn:
+            if same_as_lead:
+                try:
+                    report["fleet_health"] = fleet.stored_health(conn)
+                except (OSError, ValueError, sqlite3.Error):
+                    report["fleet_health"] = {}
+            cursor_rows = dict(conn.execute(
+                "SELECT key, value FROM cursor WHERE key IN ('settings_reload', 'care_check', 'system_check')"
+            ).fetchall())
+            if "settings_reload" in cursor_rows:
+                try:
+                    waiting = json.loads(cursor_rows["settings_reload"])
+                    report["settings_reload"] = [key for key in waiting if isinstance(key, str) and key.isidentifier()][:8]
+                except ValueError:
+                    pass
+            if "care_check" in cursor_rows:
+                try:
+                    loaded_care = json.loads(cursor_rows["care_check"])
+                    care = loaded_care if isinstance(loaded_care, dict) else None
+                except ValueError:
+                    care = None
+            if "system_check" in cursor_rows:
+                try:
+                    loaded_sys = json.loads(cursor_rows["system_check"])
+                    system = loaded_sys if isinstance(loaded_sys, dict) else None
+                except ValueError:
+                    system = None
+            # 0.14.3: OS updates and reboot_required (`system_check`) are machine-wide, so if the lead profile has a
+            # fresher `system_check` than this secondary profile, adopt it for both status and evolution_index.
+            if lead_sys_row:
+                try:
+                    lead_sys = json.loads(lead_sys_row[0])
+                except ValueError:
+                    lead_sys = None
+                if isinstance(lead_sys, dict):
+                    if (_number(lead_sys.get("at")) or 0.0) > (_number((system or {}).get("at")) or 0.0):
+                        system = lead_sys
+            try:
+                report["evolution_index"] = evolution_index.current(
+                    conn, now=now, care=care, system=system, checks_loaded=True
+                )
+                report["self_cost"] = selfcost.summary(conn, now=now)
+            except (OSError, ValueError, sqlite3.Error):
+                report["evolution_index"] = report["self_cost"] = None
+            try:
+                report["insights"] = insights.read(conn, now=now, view=report["evolution_index"])
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
+                from logging import getLogger
+
+                getLogger(__name__).info("Atlas Evolution could not read the insights: %s", type(error).__name__)
+                report["insights"] = None
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    if report["settings_reload"]:
+        attention.append("settings_reload")
     if (report.get("insights") or {}).get("spikes"):
         attention.append("failure_spike")
     if (report.get("self_cost") or {}).get("slow"):
         attention.append("self_slow")
-    # Hermes' own health and the operating system's, as the last learning pass read them (hermes_care, system_update)
-    care = system = None
-    try:
-        with experience(home) as conn:
-            rows = dict(conn.execute("SELECT key, value FROM cursor WHERE key IN ('care_check', 'system_check')").fetchall())
-        care = json.loads(rows["care_check"]) if "care_check" in rows else None
-        system = json.loads(rows["system_check"]) if "system_check" in rows else None
-    except (OSError, ValueError, sqlite3.Error):
-        pass
-    care = care if isinstance(care, dict) else None
-    system = system if isinstance(system, dict) else None
     report["care"], report["system"] = care, system
     health = []
     for code in (care or {}).get("findings") or ():
@@ -894,21 +941,6 @@ def build(home: Path, *, now: float | None = None, config=None, runtime_config=N
                     if unit.get("exec_missing") or unit.get("restart_loop")]
         if all("gateway" in str(unit.get("unit")) for unit in problems):
             health = [code for code in health if code not in ("os_unit_exec_missing", "os_unit_restart_loop")]
-    # 0.14.0: the gateway as Hermes' own record says now (its version after an update), and the whole Hermes' health the
-    # lead profile's last pass read (fleet.refresh): what the last update left behind, the gateway's memory against its
-    # budget, Hermes' warnings in its log. Every profile shows it; the lead reads it once for all.
-    report["gateway_live"], report["fleet_health"] = {}, {}
-    try:
-        from . import fleet
-        from .environment import lead_home, root_of
-
-        report["gateway_live"] = fleet.gateway_state(root_of(Path(home)))
-        target = lead_home(Path(home)) or Path(home)
-        if (Path(target) / "evolution" / "evolution.sqlite3").is_file():
-            with experience(target) as conn:
-                report["fleet_health"] = fleet.stored_health(conn)
-    except (OSError, ValueError, sqlite3.Error):
-        pass
     fleet_health = report["fleet_health"] or {}
     from_fleet = list(((fleet_health.get("drift") or {}).get("findings")) or ()) + \
         list(fleet_health.get("signals_findings") or ())
@@ -1871,6 +1903,9 @@ def _guard_state(enabled: bool) -> str:
     return "on" if enabled else "off"
 
 
+_NOTICE_SHOWN_DAY: dict[str, tuple[int, str]] = {}   # home -> (sqlite3 file inode, utc_day already announced)
+
+
 def pending_notice(home: Path, *, now: float, lang: str = "en") -> dict | None:
     """At most one short notice per UTC day about decisions waiting for the owner, or None.
 
@@ -1878,11 +1913,21 @@ def pending_notice(home: Path, *, now: float, lang: str = "en") -> dict | None:
     long): a session end that cannot mark it, because the database is busy, shows nothing and leaves the notice
     to a later one, so two sessions never both show it."""
     today = utc_day(now)
+    key = os.fspath(Path(home))
+    db_path = Path(home) / "evolution" / "evolution.sqlite3"
+    try:
+        ino = db_path.stat().st_ino
+    except OSError:
+        ino = -1
+    if ino >= 0 and _NOTICE_SHOWN_DAY.get(key) == (ino, today):
+        return None
     t = _NOTICE[lang if lang in _NOTICE else "en"]
     parts: list[str] = []
     try:
         with experience(home, observer=True) as conn:
             if (conn.execute("SELECT value FROM cursor WHERE key='notice_day'").fetchone() or [None])[0] == today:
+                if ino >= 0:
+                    _NOTICE_SHOWN_DAY[key] = (ino, today)
                 return None
             waiting = conn.execute("SELECT COUNT(*) FROM lesson WHERE status IN ('candidate','quarantined')").fetchone()[0]
             drafts = conn.execute("SELECT COUNT(*) FROM lesson WHERE status='quarantined' AND origin='reflector'").fetchone()[0]
@@ -1905,6 +1950,12 @@ def pending_notice(home: Path, *, now: float, lang: str = "en") -> dict | None:
         return None
     if not marked:
         return None
+    if len(_NOTICE_SHOWN_DAY) > 128:
+        _NOTICE_SHOWN_DAY.clear()
+    try:
+        _NOTICE_SHOWN_DAY[key] = (db_path.stat().st_ino, today)
+    except OSError:
+        pass
     from .admin import profile_name
     from .cli import profile_commands
 

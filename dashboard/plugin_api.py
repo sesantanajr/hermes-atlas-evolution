@@ -251,7 +251,7 @@ def snapshot(home: Path, *, now: float, runtime_config: dict | None = None, lang
     `lang` forces a language; otherwise the profile's own setting decides and, with `auto`, `ui_lang` (the
     dashboard's language), then the profile's (panel_language)."""
     cli, evolve, status, report = _module("cli"), _module("evolve"), _module("status"), _module("report")
-    lessons, proposals, experience = _module("lessons"), _module("proposals"), _module("experience")
+    lessons, proposals, operations = _module("lessons"), _module("proposals"), _module("operations")
     decisions = _module("decisions")
     runtime_config = runtime_config if isinstance(runtime_config, dict) else {}
     days = days if isinstance(days, int) and 1 <= days <= 35 else 7
@@ -268,7 +268,7 @@ def snapshot(home: Path, *, now: float, runtime_config: dict | None = None, lang
         return cli.profile_commands(value, profile,
                                     gateway=profile if own_profile and profile != "default" else None)
 
-    with experience.experience(home) as conn:
+    with operations.database(home, readonly=True) as conn:
         playbook = lessons.listing(conn, lang=lang)
         explain = _module("explain")
         queue = cli.lesson_texts(conn, proposals.listing(conn, status="open"), lang)

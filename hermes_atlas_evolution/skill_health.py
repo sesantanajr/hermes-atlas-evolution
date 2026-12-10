@@ -212,15 +212,19 @@ def skill_outcomes(conn, *, start_day: str, end_day: str, min_turns: int = MIN_S
     """How the turns that loaded each skill went, next to the profile's interactive turns as a whole."""
     profile = conn.execute("""SELECT COALESCE(SUM(turns),0) AS turns, COALESCE(SUM(failed),0) AS failed,
           COALESCE(SUM(interrupted),0) AS interrupted, COALESCE(SUM(slow),0) AS slow,
-          COALESCE(SUM(duration_ms),0) AS duration_ms FROM turn_daily
+          COALESCE(SUM(with_tools),0) AS with_tools, COALESCE(SUM(duration_ms),0) AS duration_ms FROM turn_daily
         WHERE day BETWEEN ? AND ? AND surface IN ('local','gateway')""", (start_day, end_day)).fetchone()
     corrections = conn.execute("""SELECT COALESCE(SUM(count),0) FROM feedback_daily
         WHERE day BETWEEN ? AND ? AND kind IN ('correction','reask')""", (start_day, end_day)).fetchone()[0]
     turns = profile["turns"]
-    baseline = {"turns": turns,
-                "failed_pct": round(100 * profile["failed"] / turns, 1) if turns else None,
+    with_tools = profile["with_tools"]
+    # Compare failed/slow against tool-using turns when available so skills (which always run tools) are not penalized
+    # by casual tool-free chat turns having 0 tool failures or lower latency.
+    denom = with_tools if with_tools >= min_turns else turns
+    baseline = {"turns": turns, "with_tools": with_tools,
+                "failed_pct": round(100 * profile["failed"] / denom, 1) if denom else None,
                 "interrupted_pct": round(100 * profile["interrupted"] / turns, 1) if turns else None,
-                "slow_pct": round(100 * profile["slow"] / turns, 1) if turns else None,
+                "slow_pct": round(100 * profile["slow"] / denom, 1) if denom else None,
                 "corrected_pct": round(100 * corrections / turns, 1) if turns else None}
     rows = conn.execute("""SELECT skill, SUM(turns) AS turns, SUM(failed) AS failed, SUM(interrupted) AS interrupted,
           SUM(slow) AS slow, SUM(tool_error_turns) AS tool_error_turns, SUM(corrected) AS corrected,

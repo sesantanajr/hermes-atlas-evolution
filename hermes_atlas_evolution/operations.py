@@ -19,8 +19,9 @@ from pathlib import Path
 BUCKETS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 RETENTION_DAYS = 35
 SCHEMA_VERSION = 8
-OBSERVER_BUSY_SECONDS = 0.035
+OBSERVER_BUSY_SECONDS = 0.008
 _OBSERVER_LOCK_SECONDS = 0.05
+_OBSERVER_RECORD_WAIT_SECONDS = 0.003
 _OBSERVER_QUEUE = 512
 # Shared connections kept per process: one per profile a gateway serves. Past the limit the least recently used goes,
 # and so does one idle that long: with 9 profiles and a limit of 8, every hook write closed and opened a connection.
@@ -393,7 +394,7 @@ class _Observer:
                 # inside the tool call. The plugin's clock and a thread of its own do it instead (checkpoint).
                 connection.execute(f"PRAGMA wal_autocheckpoint={_WAL_CEILING_PAGES}")
                 if sys.platform != "darwin":
-                    # Counters can lose the last moments before a power failure. WAL keeps the file consistent.
+                    # Counters can lose the last moments before a power failure; WAL + NORMAL keeps the DB consistent.
                     connection.execute("PRAGMA synchronous=NORMAL")
         except BaseException:
             connection.close()
@@ -494,21 +495,48 @@ class _Observer:
         finally:
             self._exit()
 
+    def flush(self, wait: float = _OBSERVER_LOCK_SECONDS) -> bool:
+        """Drain queued updates if the observer is open and has pending work."""
+        if self.closed or not (self.pending or self.dropped):
+            return False
+        if not self._enter(wait):
+            return False
+        try:
+            if self.closed or not (self.pending or self.dropped):
+                return False
+            self._write(None, time.time())
+            return True
+        except (OSError, ValueError, sqlite3.Error):
+            return False
+        finally:
+            self._exit()
+
     def record(self, job, now: float) -> bool:
         """Apply one counter update, or keep it for the next write while the database is busy.
         False when this observer is closed: the caller hands the job to the profile's current observer."""
         if self.closed:
             return False
-        if not self._enter(_OBSERVER_LOCK_SECONDS):
-            return self._defer(job)
+        if not self._enter(_OBSERVER_RECORD_WAIT_SECONDS):
+            ok = self._defer(job)
+            if ok:
+                _drain_soon(self.home, self)
+            return ok
         try:
             if self.closed:
                 return False
             self._write(job, now)
+            # Leader-follower drain: write items that follower threads enqueued while we held `self.lock`.
+            if self.pending and not self.closed:
+                try:
+                    self._write(None, now)
+                except (OSError, ValueError, sqlite3.Error):
+                    pass
         except _ObserverClosed:
             return False
         finally:
             self._exit()
+        if self.pending and not self.closed:
+            _drain_soon(self.home, self)
         return True
 
     def _defer(self, job) -> bool:
@@ -553,18 +581,30 @@ class _Observer:
             raise
         lost = 0
         try:
-            for item in jobs:
-                connection.execute("SAVEPOINT observer_job")
-                try:
+            # Optimistic fast path: run the whole batch without per-item SAVEPOINT/RELEASE round-trips. Only if an
+            # individual job raises a non-busy error do we roll back and replay with per-job SAVEPOINT isolation.
+            need_isolated = False
+            try:
+                for item in jobs:
                     item(connection)
-                except Exception as error:
-                    if isinstance(error, sqlite3.Error) and _busy(error):
-                        raise
-                    # This one update cannot be applied (a value SQLite cannot bind, a broken job): it alone is
-                    # lost, and it never blocks the queue behind it.
-                    connection.execute("ROLLBACK TO observer_job")
-                    lost += 1
-                connection.execute("RELEASE observer_job")
+            except Exception as error:
+                if isinstance(error, sqlite3.Error) and _busy(error):
+                    raise
+                need_isolated = True
+            if need_isolated:
+                _rollback(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                for item in jobs:
+                    connection.execute("SAVEPOINT observer_job")
+                    try:
+                        item(connection)
+                    except Exception as error:
+                        if isinstance(error, sqlite3.Error) and _busy(error):
+                            raise
+                        # This one update cannot be applied: it alone is lost and never blocks the queue behind it.
+                        connection.execute("ROLLBACK TO observer_job")
+                        lost += 1
+                    connection.execute("RELEASE observer_job")
             if dropped + lost:
                 connection.execute("""INSERT INTO metric VALUES (?, 'observer', '', '', 'dropped', ?, 0, 0, 0, 0, 0, 0, 0)
                     ON CONFLICT DO UPDATE SET requests=requests+excluded.requests""", (day, dropped + lost))
@@ -595,14 +635,22 @@ class _Observer:
     def close(self, wait: float = 0.5) -> None:
         """Write what is waiting and release the handle. Waits at most `wait` for the lock (0: not at all); when
         another thread holds it, that thread releases the handle as it leaves. Never opens a new connection."""
-        with self.guard:
-            self.closed = True
-        if not self._enter(max(0.0, wait)):
-            return
+        if wait <= 0:
+            with self.guard:
+                self.closed = True
+            if not self._enter(0.0):
+                return
+        else:
+            if not self._enter(wait):
+                with self.guard:
+                    self.closed = True
+                return
+            with self.guard:
+                self.closed = True
         try:
             if self._depth == 1 and (self.pending or self.dropped) and self.connection is not None:
                 try:
-                    budget = max(wait, OBSERVER_BUSY_SECONDS)
+                    budget = max(wait, 0.05)
                     self._connect().execute(f"PRAGMA busy_timeout={int(budget * 1000)}")
                     self._write(None, time.time())
                 except (OSError, ValueError, sqlite3.Error):
@@ -651,6 +699,36 @@ def close_observer(home: Path) -> None:
 
 _CHECKPOINTS: set[str] = set()   # profiles whose checkpoint thread is running
 _CHECKPOINTS_GUARD = threading.Lock()
+_DRAINS: set[str] = set()        # profiles whose deferred-queue drain thread is scheduled
+_DRAINS_GUARD = threading.Lock()
+
+
+def _drain_soon(home: Path, observer: _Observer) -> None:
+    """Drain deferred hook updates asynchronously after contention clears so the last event of a turn never waits."""
+    key = os.fspath(home)
+    with _DRAINS_GUARD:
+        if key in _DRAINS:
+            return
+        _DRAINS.add(key)
+
+    def run():
+        try:
+            time.sleep(0.15)
+            with _OBSERVERS_GUARD:
+                current = _OBSERVERS.get(key)
+            if current is observer and not observer.closed:
+                observer.flush()
+        except Exception:
+            pass
+        finally:
+            with _DRAINS_GUARD:
+                _DRAINS.discard(key)
+
+    try:
+        threading.Thread(target=run, name="hermes-atlas-evolution-drain", daemon=True).start()
+    except RuntimeError:
+        with _DRAINS_GUARD:
+            _DRAINS.discard(key)
 
 
 def checkpoint(home: Path) -> bool:
@@ -774,7 +852,7 @@ def close_observers() -> None:
 
 def _forget_inherited_observers() -> None:
     # A forked child must neither use the parent's SQLite handles nor wait on a lock held at fork time.
-    global _OBSERVERS_GUARD, _DELIVERIES_GUARD, _CHECKPOINTS_GUARD
+    global _OBSERVERS_GUARD, _DELIVERIES_GUARD, _CHECKPOINTS_GUARD, _DRAINS_GUARD
     _INHERITED.extend(item.connection for item in _OBSERVERS.values() if item.connection is not None)
     _OBSERVERS.clear()
     _ORPHANS.clear()   # the parent writes them
@@ -782,6 +860,8 @@ def _forget_inherited_observers() -> None:
     _DELIVERIES_GUARD = threading.Lock()
     _CHECKPOINTS.clear()   # those threads stayed in the parent
     _CHECKPOINTS_GUARD = threading.Lock()
+    _DRAINS.clear()
+    _DRAINS_GUARD = threading.Lock()
 
 
 atexit.register(close_observers)

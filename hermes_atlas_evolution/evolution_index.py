@@ -138,9 +138,11 @@ def update(conn, *, now: float) -> dict:
     return view(kept, now=now, current=found, value=value)
 
 
-def current(conn, *, now: float) -> dict:
+def current(conn, *, now: float, care: dict | None = None, system: dict | None = None,
+            checks_loaded: bool = False) -> dict:
     """The index as stored, with today's parts computed again (read only: `status` and the panel)."""
-    care, system = _checks(conn)
+    if not checks_loaded:
+        care, system = _checks(conn)
     found = parts(conn, now=now, care=care, system=system)
     return view(history(conn), now=now, current=found, value=score(found))
 

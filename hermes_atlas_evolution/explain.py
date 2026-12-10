@@ -50,11 +50,14 @@ def _fleet_undo(forward: list) -> list | None:
 
 
 def _target(subject) -> tuple[str, str] | None:
-    if not isinstance(subject, str) or subject.count("/") != 1:
+    if not isinstance(subject, str) or "/" not in subject:
         return None
-    profile, name = subject.split("/")
-    return (profile, name) if _PROFILE.fullmatch(profile) and (_PLUGIN.fullmatch(name) or _LEFTOVER.fullmatch(name)) \
-        else None
+    profile, name = subject.split("/", 1)
+    valid_name = _PLUGIN.fullmatch(name) or _LEFTOVER.fullmatch(name) or (
+        name.count("/") == 1 and ".." not in name.split("/")
+        and all(_PLUGIN.fullmatch(part) for part in name.split("/"))
+    )
+    return (profile, name) if _PROFILE.fullmatch(profile) and valid_name else None
 
 
 def category(kind: str) -> str:

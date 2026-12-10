@@ -576,7 +576,6 @@ def latest_config_version(install: Path | None) -> int | None:
                 return int(match.group(1))
         except OSError:
             pass
-        return None
     module = sys.modules.get("hermes_cli.config_defaults")
     defaults = getattr(module, "DEFAULT_CONFIG", None) if module is not None else None
     if isinstance(defaults, dict) and type(defaults.get("_config_version")) is int:
@@ -625,15 +624,21 @@ def plugins_still_off(root: Path, update: dict | None) -> list[dict]:
 
 def _plugin_still_drifted(root: Path, name: str, reason: str) -> list[str]:
     """Profiles where `name` is installed and still has the provenance issue (`no_git` -> folder has no `.git`)."""
-    from .environment import _is_plugin_dir, profiles
+    from .environment import _is_plugin_dir, install_record, profiles
 
     affected = []
     for profile, home in profiles(Path(root)):
         folder = Path(home) / "plugins" / name
         if not _is_plugin_dir(folder):
             continue
-        if reason == "no_git" and (folder / ".git").exists():
-            continue   # reinstalled or repaired since the check
+        if reason == "no_git":
+            if (folder / ".git").exists():
+                continue   # reinstalled or repaired since the check
+            rec = install_record(Path(home), name, name)
+            rev = str(rec.get("revision") or rec.get("pinned") or "")
+            src = str(rec.get("source") or "")
+            if rev.startswith("sha256:") or (src.startswith("/") and Path(src).is_dir() and not (Path(src) / ".git").exists()):
+                continue   # content-hashed local directory install: never expected a .git folder
         affected.append(profile)
     return affected[:20]
 

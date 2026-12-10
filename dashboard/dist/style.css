@@ -89,3 +89,24 @@
 .hae-field .hae-textarea { width: min(38rem, 100%); max-width: 38rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82rem; line-height: 1.4; resize: vertical; }
 .hae-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .hae-page .hae-filter-input { width: min(24rem, 100%); max-width: 24rem; }
+/* 0.14.3: Evolution Index 5-part breakdown, blockquotes and crisp theme-token polish */
+.hae-header, .hae-kpi, .hae-card, .hae-table-wrap, .hae-notice, .hae-modal, .hae-channel,
+.hae-copy, .hae-button, .hae-select, .hae-input, .hae-pill { border-radius: 6px; }
+.hae-kpi { transition: border-color .15s ease; }
+.hae-kpi:hover { border-color: color-mix(in srgb, var(--color-primary) 38%, var(--color-border)); }
+.hae-quote { margin: 0; padding: .45rem .8rem; border-left: 3px solid var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-card)); color: var(--color-muted-foreground);
+  border-radius: 0 6px 6px 0; }
+.hae-parts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: .65rem; }
+.hae-part { border: 1px solid var(--color-border); border-radius: 6px; padding: .6rem .75rem;
+  background: color-mix(in srgb, var(--color-card) 94%, var(--color-foreground) 6%); display: flex; flex-direction: column; gap: .35rem; }
+.hae-part-head { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; font-size: .82rem; }
+.hae-part-name { font-weight: 600; color: var(--color-foreground); }
+.hae-part-score { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--color-foreground); }
+.hae-part-track { height: 6px; width: 100%; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--color-foreground) 12%, transparent); }
+.hae-part-fill { height: 100%; border-radius: 999px; background: var(--color-primary); transition: width .25s ease; }
+.hae-part-fill-good { background: #22c55e; }
+.hae-part-fill-warn { background: #f59e0b; }
+.hae-part-fill-bad { background: #ef4444; }
+.hae-table td code { white-space: nowrap; }

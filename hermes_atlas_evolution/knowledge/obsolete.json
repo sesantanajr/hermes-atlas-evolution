@@ -1,8 +1,8 @@
 {
   "_about": "Plugins of the Hermes ecosystem that are archived, delisted, removed, missing or unmaintained (no commit for over 180 days), verified from the Hermes catalog, its git history and repository metadata. superseded_by: what replaced it, when known.",
-  "checked": "2026-12-06",
+  "checked": "2026-12-09",
  "plugins": {
-  "tirith (Nous prototype)": {
+  "hermes-plugin-tirith": {
    "repo": "https://github.com/NousResearch/hermes-plugin-tirith",
    "state": "archived",
    "basis": "GitHub repository is archived",
@@ -62,9 +62,7 @@
    "repo": "https://github.com/NousResearch/hermes-memory-wiki",
    "state": "archived",
    "basis": "GitHub repository is archived",
-   "superseded_by": [
-    "hermes-memory-wiki"
-   ]
+   "superseded_by": []
   },
   "hermes-plugin-claude-subscription-directsdk": {
    "repo": "https://github.com/NousResearch/hermes-plugin-claude-subscription-directsdk",
@@ -102,9 +100,7 @@
    "repo": "https://github.com/NousResearch/hermes-telegram-business",
    "state": "archived",
    "basis": "GitHub repository is archived",
-   "superseded_by": [
-    "hermes-telegram-business"
-   ]
+   "superseded_by": []
   },
   "hermes-plugin-holographic": {
    "repo": "https://github.com/NousResearch/hermes-plugin-holographic",
@@ -284,6 +280,14 @@
     "openrouter-picker"
    ]
   },
+  "flowcanvas": {
+   "repo": "https://github.com/arachne-ai/flowcanvas",
+   "state": "removed",
+   "basis": "on the catalog kill list (removed.yaml): Replaced by arachne-flow.",
+   "superseded_by": [
+    "arachne-flow"
+   ]
+  },
   "hermes-dashboard": {
    "repo": "https://github.com/Kori-x/hermes-dashboard",
    "state": "unmaintained",
@@ -300,9 +304,7 @@
    "repo": "https://github.com/open-world-project/model-router",
    "state": "unmaintained",
    "basis": "no commit on the default branch for 190 days (> 180)",
-   "superseded_by": [
-    "model-router"
-   ]
+   "superseded_by": []
   },
   "hook-monitor": {
    "repo": "https://github.com/weizhoublue/hermes-plugins",

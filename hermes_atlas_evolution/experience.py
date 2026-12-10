@@ -167,6 +167,12 @@ ADDITIVE_TABLES = (
     ("failure_daily_signature", "CREATE INDEX IF NOT EXISTS failure_daily_signature ON failure_daily(signature)"),
     ("failure_owner_daily_signature",
      "CREATE INDEX IF NOT EXISTS failure_owner_daily_signature ON failure_owner_daily(signature)"),
+    # 0.14.3: intra-turn causal recoveries (a failing signature followed in the same turn by a succeeding call to the
+    # same tool, with allowlisted CLI program name or empty string). Counts and safe identifiers only, never payload text.
+    ("recovery_daily", "CREATE TABLE IF NOT EXISTS recovery_daily (day TEXT NOT NULL, signature TEXT NOT NULL, "
+                       "tool TEXT NOT NULL, program TEXT NOT NULL, count INTEGER NOT NULL, "
+                       "PRIMARY KEY (day, signature, program)) WITHOUT ROWID"),
+    ("recovery_daily_signature", "CREATE INDEX IF NOT EXISTS recovery_daily_signature ON recovery_daily(signature)"),
 )
 SCHEMA += "".join(f"{statement};\n" for _, statement in ADDITIVE_TABLES)
 
@@ -228,7 +234,8 @@ DECISIONS_KEPT = 1000        # the owner's latest decisions, always kept (the hi
 RETENTION_STEP_DAYS = 2      # how far past the newest day stored a prune may date its retention window
 RETENTION_CONFIRM_DAYS = 3   # days stored past the clock the last prune used before a jump of the clock is believed
 _DAILY_TABLES = ("tool_daily", "failure_daily", "turn_daily", "feedback_daily", "skill_daily", "review_daily",
-                 "skill_outcome_daily", "guard_daily", "failure_owner_daily", "approval_daily", "log_signal_daily")
+                 "skill_outcome_daily", "guard_daily", "failure_owner_daily", "approval_daily", "log_signal_daily",
+                 "recovery_daily")
 
 
 def _day_start(day) -> float | None:
@@ -288,4 +295,5 @@ def prune(conn: sqlite3.Connection, *, now: float) -> float:
     conn.execute("DELETE FROM reflector_backoff WHERE signature NOT IN (SELECT signature FROM failure)")
     conn.execute("DELETE FROM failure_owner WHERE signature NOT IN (SELECT signature FROM failure)")
     conn.execute("DELETE FROM failure_owner_daily WHERE signature NOT IN (SELECT signature FROM failure)")
+    conn.execute("DELETE FROM recovery_daily WHERE signature NOT IN (SELECT signature FROM failure)")
     return now

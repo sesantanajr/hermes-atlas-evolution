@@ -464,13 +464,71 @@ def _without_single_quotes(command: str) -> str:
     return "".join(out)
 
 
+def _extract_substitutions(text: str, limit: int = 64) -> list[str]:
+    """Top-level $(...) (with balanced nested parentheses and quotes) and `...` spans in `text`, up to `limit`."""
+    found: list[str] = []
+    index, length = 0, len(text)
+    while index < length and len(found) < limit:
+        char = text[index]
+        if char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if char == "`":
+            end, buf = index + 1, []
+            while end < length:
+                c = text[end]
+                if c == "\\" and end + 1 < length and text[end + 1] in ("`", "\\", "$"):
+                    buf.append(text[end + 1])
+                    end += 2
+                    continue
+                if c == "`":
+                    break
+                buf.append(c)
+                end += 1
+            if end < length and text[end] == "`":
+                inner = "".join(buf).strip()
+                if inner:
+                    found.append(inner)
+                index = end + 1
+                continue
+            index += 1
+            continue
+        if char == "$" and index + 1 < length and text[index + 1] == "(":
+            depth, end, single, double = 1, index + 2, False, False
+            while end < length and depth > 0:
+                c = text[end]
+                if c == "\\" and not single and end + 1 < length:
+                    end += 2
+                    continue
+                if c == "'" and not double:
+                    single = not single
+                elif c == '"' and not single:
+                    double = not double
+                elif not single and not double:
+                    if c == "(":
+                        depth += 1
+                    elif c == ")":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                end += 1
+            if depth == 0:
+                inner = text[index + 2:end].strip()
+                if inner:
+                    found.append(inner)
+                index = end + 1
+                continue
+        index += 1
+    return found
+
+
 def _substitutions(command: str) -> list[str]:
     """The commands inside $(...) and `...` that run when the command runs: also inside double quotes and in the
     body of an unquoted here-document, never inside single quotes or a quoted here-document."""
     stripped, expanded = _heredocs(command)
-    found = [a or b for a, b in _SUBSTITUTION.findall(_without_single_quotes(stripped))]
+    found = _extract_substitutions(_without_single_quotes(stripped))
     for body in expanded:
-        found += [a or b for a, b in _SUBSTITUTION.findall(body)]
+        found += _extract_substitutions(body)
     return found
 
 
@@ -993,12 +1051,85 @@ def _own_process_match(verb: str, rest: list[str], words: list[str], process) ->
     return False
 
 
+def _is_zero_signal(rest: list[str]) -> bool:
+    """True when `kill` only probes process existence (signal 0 / ZERO / SIGZERO), which stops nothing."""
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token == "--" or not token.startswith("-") or token == "-":
+            return False
+        upper = token.upper()
+        if upper in ("-0", "-ZERO", "-SIGZERO"):
+            return True
+        if token in ("-s", "-n", "--signal"):
+            return index + 1 < len(rest) and rest[index + 1].upper() in ("0", "ZERO", "SIGZERO")
+        if upper.startswith("--SIGNAL="):
+            return upper.split("=", 1)[1] in ("0", "ZERO", "SIGZERO")
+        return False
+    return False
+
+
+_INLINE_KILL_CALL = re.compile(
+    r"\b(?:os\.kill(?:pg)?|signal\.raise_signal|process\.kill|Process\.kill|posix\.kill)\s*\("
+    r"([^()]{0,400}(?:\([^()]{0,120}\)[^()]{0,200})*)\)"
+    r"|\bkill\s+(?:['\"]?[A-Z0-9]+['\"]?\s*,\s*)(getppid\b|-1\b)",
+    re.I,
+)
+_INLINE_PARENT_TARGET = re.compile(
+    r"\b(?:getppid|ppid|getpgrp|getpgid)\b|(?:^|[\s,(])-1\b|gateway\.(?:pid|lock)",
+    re.I,
+)
+_INLINE_ZERO_SIGNAL = re.compile(r",\s*0\s*\Z")
+_INLINE_REMOVE_CALL = re.compile(
+    r"\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir|removedirs)|fs\.(?:rm|unlink|rmdir)(?:Sync)?|"
+    r"FileUtils\.rm_r?f|rmtree|unlink)\s*\(([^()]{0,1000}(?:\([^()]{0,1000}\)[^()]{0,1000})*)\)"
+    r"|\bPath\s*\(([^()]{1,1000})\)(?:\s*\.\w+\(\s*\))*\s*\.(?:unlink|rmdir)\s*\("
+)
+_INLINE_MOVE_CALL = re.compile(
+    r"\b(?:shutil\.move|os\.(?:rename|replace)|fs\.rename(?:Sync)?)\s*\("
+    r"([^()]{0,1000}(?:\([^()]{0,1000}\)[^()]{0,1000})*)\)"
+)
+_INLINE_VAR_BIND = re.compile(
+    r"\b([A-Za-z_]\w*)\s*=\s*(?:(?:pathlib\.)?Path\s*\(\s*)?(?:'([^'\\]{1,1000})'|\"([^\"\\]{1,1000})\")"
+)
+
+
+def _inline_code_of(verb: str, rest: list[str]) -> str | None:
+    family = re.sub(r"[\d.]+\Z", "", verb)
+    switches = _INLINE_CODE.get(family)
+    if switches is None:
+        return None
+    for index, token in enumerate(rest):
+        if token in switches and index + 1 < len(rest):
+            return rest[index + 1]
+    return None
+
+
+def _inline_kills_gateway(verb: str, rest: list[str]) -> bool:
+    code = _inline_code_of(verb, rest)
+    if not code:
+        return False
+    lowered = code.lower()
+    mentions_pidfile = any(name in lowered for name in _PID_FILES)
+    for match in _INLINE_KILL_CALL.finditer(code):
+        args_text = (match.group(1) or match.group(2) or "").strip()
+        if _INLINE_ZERO_SIGNAL.search(args_text):
+            continue
+        if _INLINE_PARENT_TARGET.search(args_text) or mentions_pidfile:
+            return True
+    return False
+
+
 def _stops_gateway(verb: str, rest: list[str], words: list[str], *, mentions: bool = False, process=None) -> bool:
     if verb in _DBUS:   # busctl/dbus-send/gdbus calling systemd's RestartUnit/StopUnit on the gateway
         return any(_DBUS_STOP.search(token) for token in rest) and any("hermes" in token.lower() for token in rest)
     if verb == "kill":   # the agent's shell is a child of Hermes: $PPID is Hermes; -1 is every process of the user
+        if _is_zero_signal(rest):
+            return False
         # a leading `-` makes the target a process group: `-$PPID` is Hermes' group, `-1` every process of the user
         return any(target in ("$PPID", "${PPID}", "-1", "-$PPID", "-${PPID}") for target in _kill_targets(rest))
+    if _inline_kills_gateway(verb, rest):
+        return True
     if verb == "launchctl":   # macOS: kickstart -k restarts the agent, the others stop or unload it
         action = words[0].lower() if words else ""
         named = any(_LAUNCHD_LABEL.match(re.split(r"[\\/]", word)[-1]) for word in words[1:])
@@ -1105,7 +1236,7 @@ _PLUGIN_IDS = frozenset({PLUGIN_ID, "hermes-evolution"})   # and the id used up 
 # `hermes gateway -p work restart` are the commands without it.
 _HERMES_VALUE_FLAGS = frozenset({"-p", "--profile", "-z", "--oneshot", "-m", "--model", "--provider", "--reasoning",
                                  "-t", "--toolsets", "-r", "--resume", "-s", "--skills", "--usage-file", "--in",
-                                 "--cpu-profile", "--config"})
+                                 "--cpu-profile", "--config", "--home", "--lang", "--format"})
 
 
 def _hermes_words(rest: list[str]) -> list[str]:
@@ -1145,10 +1276,14 @@ def _owner_key(key: str) -> bool:
     return len(parts) < 3 or parts[1] != "entries" or parts[2] in _PLUGIN_IDS
 
 
+_OPERATOR_LESSON_VERBS = frozenset({"approve", "reject", "retire", "reactivate", "add", "review", "import"})
+_OPERATOR_PROPOSAL_VERBS = frozenset({"approve", "reject", "apply"})
+
+
 def _changes_plugin(verb: str, rest: list[str]) -> bool:
-    """The agent's own change to who this plugin trusts or whether it runs: `hermes config set|unset` of the
-    plugins section or of this plugin's settings, `hermes config edit`, and `hermes plugins disable|remove` of
-    this plugin. A word filled in by the shell where a key, an action or a name goes counts as such a change."""
+    """The agent's own change to who this plugin trusts, whether it runs, or operator-only Evolution decisions:
+    `hermes config set|unset` of the plugins section or of this plugin's settings, `hermes config edit`,
+    `hermes plugins disable|remove` of this plugin, and mutating `hermes evolution` operator commands."""
     if verb != "hermes":
         return False
     words = _hermes_words(rest)
@@ -1171,7 +1306,48 @@ def _changes_plugin(verb: str, rest: list[str]) -> bool:
             if following == "install" and any(_dynamic(name) or re.split(r"[\\/:]", name.rstrip("/"))[-1].removesuffix(".git")
                                               in _PLUGIN_IDS for name in words[index + 2:]):
                 return True   # installing over this plugin replaces its code
+        if word == "evolution":
+            sub_arg = words[index + 2] if index + 2 < len(words) else None
+            sub_arg2 = words[index + 3] if index + 3 < len(words) else None
+            if following in ("menu", "owner", "update", "schedule-digest") or _dynamic(following):
+                return True
+            if following == "lessons" and sub_arg is not None and (sub_arg in _OPERATOR_LESSON_VERBS or _dynamic(sub_arg)):
+                return True
+            if following == "proposals" and sub_arg is not None and (sub_arg in _OPERATOR_PROPOSAL_VERBS or _dynamic(sub_arg)):
+                return True
+            if following == "decisions" and sub_arg is not None and (sub_arg == "undo" or _dynamic(sub_arg)):
+                return True
+            if following == "fleet" and sub_arg == "auto" and sub_arg2 is not None and (sub_arg2 in ("on", "off") or _dynamic(sub_arg2)):
+                return True
+            if following == "care" and sub_arg is not None and sub_arg != "check":
+                return True
+            if following == "system" and sub_arg is not None and (sub_arg in ("apply", "upgrade", "repair") or _dynamic(sub_arg)):
+                return True
     return False
+
+
+def _inline_removed_paths(verb: str, rest: list[str]) -> list[str]:
+    """Paths an inline interpreter program (`python -c`, `node -e`, ...) deletes or moves away via stdlib calls."""
+    code = _inline_code_of(verb, rest)
+    if not code:
+        return []
+    var_map = {m.group(1): (m.group(2) or m.group(3)) for m in _INLINE_VAR_BIND.finditer(code)}
+    removed: list[str] = []
+    for match in _INLINE_REMOVE_CALL.finditer(code):
+        span = match.group(1) or match.group(2) or ""
+        removed.extend(a or b for a, b in _LITERAL.findall(span))
+        for ident in re.findall(r"\b([A-Za-z_]\w*)\b", span):
+            if ident in var_map:
+                removed.append(var_map[ident])
+    for match in _INLINE_MOVE_CALL.finditer(code):
+        span = match.group(1) or ""
+        items = [a or b for a, b in _LITERAL.findall(span)]
+        for ident in re.findall(r"\b([A-Za-z_]\w*)\b", span):
+            if ident in var_map and var_map[ident] not in items:
+                items.append(var_map[ident])
+        if len(items) >= 2:
+            removed.extend(items[:-1])
+    return removed
 
 
 def _removed_paths(verb: str, rest: list[str], words: list[str]) -> list[str]:
@@ -1195,6 +1371,9 @@ def _removed_paths(verb: str, rest: list[str], words: list[str]) -> list[str]:
             target = False
         words = [item for word in words for item in _braces(word)]
         return words[:-1] if verb in _MOVERS and not target and len(words) > 1 else words
+    inline_removed = _inline_removed_paths(verb, rest)
+    if inline_removed:
+        return [item for word in inline_removed for item in _braces(word)]
     found = _find_deletes(rest) if verb == "find" else None
     return found[0] if found is not None and found[1] is None else []
 
@@ -1501,8 +1680,11 @@ def _writes_plugin_config(command: str, *, home: Path, profile: Path | None, cwd
     return False
 
 
+_EVOLUTION_MODULES = frozenset({"hermes_atlas_evolution", "hermes_atlas_evolution.cli"})
+
+
 def _as_hermes(verb: str, rest: list[str]) -> tuple[str, list[str]]:
-    """`hermes-agent ...`, `python -m hermes_cli.main ...` and `python /path/to/hermes ...` are the hermes command."""
+    """`hermes-agent ...`, `python -m hermes_cli.main ...`, `python -m hermes_atlas_evolution ...` and `python /path/to/hermes ...`."""
     if verb == "hermes-agent":
         return "hermes", rest
     if not _PYTHON.fullmatch(verb):
@@ -1513,7 +1695,11 @@ def _as_hermes(verb: str, rest: list[str]) -> tuple[str, list[str]]:
         if token == "-m" or (token.startswith("-m") and len(token) > 2 and not token.startswith("--")):
             module, tail = (rest[index + 1] if index + 1 < len(rest) else "", rest[index + 2:]) if token == "-m" \
                 else (token[2:], rest[index + 1:])
-            return ("hermes", tail) if module in _HERMES_MODULES else (verb, rest)
+            if module in _HERMES_MODULES:
+                return "hermes", tail
+            if module in _EVOLUTION_MODULES:
+                return "hermes", ["evolution", *tail]
+            return verb, rest
         if token in _PYTHON_VALUES:
             index += 2
             continue
@@ -1926,7 +2112,8 @@ def _kills_by_lookup(command: str, process=None, segments=None) -> bool:
     kills = False
     for segment in (segments if segments is not None else _segments(command) or ()):
         tokens = _strip_prefix(segment)
-        if tokens and _program(tokens[0]) in ("kill", "tkill") and any(_dynamic(token) for token in tokens[1:]):
+        if tokens and _program(tokens[0]) in ("kill", "tkill") and not _is_zero_signal(tokens[1:]) \
+                and any(_dynamic(token) for token in tokens[1:]):
             kills = True
     if not kills:
         return False

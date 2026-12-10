@@ -201,7 +201,7 @@ def evaluate_changes(conn: sqlite3.Connection, ops: sqlite3.Connection | None, *
         final = now - row["at"] >= (WINDOW_DAYS + 1) * 86_400
         metrics = {**outcome, "samples_before": {k: before[k] for k in ("turns", "tool_calls", "api_calls")},
                    "samples_after": {k: after[k] for k in ("turns", "tool_calls", "api_calls")},
-                   "concurrent_changes": concurrent,
+                   "concurrent_changes": concurrent, "confounded": concurrent >= 5,
                    "method": ("turns_that_loaded_the_skill_week_before_vs_week_after" if row["kind"] == "skill"
                               else "same_metrics_week_before_vs_week_after_correlational")}
         conn.execute("UPDATE change SET verdict=?, metrics=?, evaluated=? WHERE id=?",

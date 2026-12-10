@@ -131,16 +131,20 @@ def prune_samples(conn: sqlite3.Connection, *, now: float) -> None:
 
 
 def candidates(conn: sqlite3.Connection, *, limit: int, now: float | None = None) -> list[sqlite3.Row]:
-    """Failures the reflector may draft for, most frequent first. With `now`, one whose calls kept raising waits
-    until its backoff ends, so it does not take the room of the others."""
+    """Failures the reflector may draft for, prioritizing recurring failures that the agent repeatedly recovered from
+    in the same turn (proven preventable waste) followed by highest frequency."""
     return conn.execute("""SELECT f.signature, f.tool, f.klass, f.hint, f.total, f.sessions, s.excerpt,
           (SELECT COUNT(*) FROM failure_daily d WHERE d.signature=f.signature) AS days,
+          COALESCE((SELECT SUM(r.count) FROM recovery_daily r WHERE r.signature=f.signature), 0) AS recoveries,
+          COALESCE((SELECT r.program FROM recovery_daily r WHERE r.signature=f.signature AND r.program != ''
+                    GROUP BY r.program ORDER BY SUM(r.count) DESC, r.program LIMIT 1), '') AS recovery_program,
           COALESCE((SELECT b.failures FROM reflector_backoff b WHERE b.signature=f.signature), 0) AS failed_calls
         FROM failure f JOIN failure_sample s ON s.signature=f.signature
         WHERE f.total >= ? AND (f.sessions >= 2 OR (SELECT COUNT(*) FROM failure_daily d WHERE d.signature=f.signature) >= 2)
           AND NOT EXISTS (SELECT 1 FROM lesson l WHERE l.signature=f.signature)
           AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM reflector_backoff b WHERE b.signature=f.signature AND b.retry_after > ?))
-        ORDER BY f.total DESC, f.signature LIMIT ?""", (lessons.MIN_TOTAL, now, now, limit)).fetchall()
+        ORDER BY (COALESCE((SELECT SUM(r.count) FROM recovery_daily r WHERE r.signature=f.signature), 0) > 0) DESC,
+                 f.total DESC, f.signature LIMIT ?""", (lessons.MIN_TOTAL, now, now, limit)).fetchall()
 
 
 def _backoff_seconds(failed_calls: int) -> float:
@@ -175,9 +179,13 @@ def reflect(conn: sqlite3.Connection, ask, *, now: float, lang: str = "en", dail
         if deadline is not None and deadline - time.monotonic() < CALL_SECONDS + 10:
             short = True
             break
-        payload = json.dumps({"tool": row["tool"], "failure_class": row["klass"], "detail": row["hint"] or None,
-                              "occurrences": row["total"], "sessions": row["sessions"], "days": row["days"],
-                              "latest_error_excerpt": row["excerpt"]}, ensure_ascii=False)
+        evidence = {"tool": row["tool"], "failure_class": row["klass"], "detail": row["hint"] or None,
+                    "occurrences": row["total"], "sessions": row["sessions"], "days": row["days"],
+                    "recovered_in_same_turn": int(row.get("recoveries") or 0),
+                    "latest_error_excerpt": row["excerpt"]}
+        if row.get("recovery_program"):
+            evidence["succeeding_program"] = row["recovery_program"]
+        payload = json.dumps(evidence, ensure_ascii=False)
         used += 1
         # Count the call before making it, so a crash or a killed process can never exceed the daily cap. It also
         # counts as failed until it returns: a call that raises (or never returns) adds to the failure's backoff.

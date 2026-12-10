@@ -3,6 +3,32 @@
 Todos los cambios relevantes de **Atlas Evolution** (`hermes-atlas-evolution`) se documentan aquí.
 Otros idiomas: [English](CHANGELOG.md) · [Português (Brasil)](CHANGELOG.pt-BR.md).
 
+## 0.14.3 — 2026-12-09
+
+Actualización mayor de arquitectura multiversión (`0.23.1` → `0.23.6` → **Hermes Agent `1.0.0` "The Olympus Release"**),
+latencia sub-milisegundo, aprendizaje causal, rigor estadístico, coexistencia cero-conflicto con todo el ecosistema Atlas
+y los 2.972 plugins del catálogo de Hermes, blindaje de seguridad en tiempo de ejecución e interfaz renovada.
+
+### Latencia sub-milisegundo y lotes optimistas en SQLite
+- **Fin del bloqueo frío de `1,79 s` en `transform_tool_result` (`integration.py`):** precarga asíncrona de `compute_later_transforms()` en `_preload` y cesión conservadora (`return None` + entrega aditiva en `pre_llm_call`) sin análisis AST síncrono en mitad de un turno.
+- **Lotes SQLite sin savepoints en la ruta rápida (`operations.py`):** una sola transacción `BEGIN IMMEDIATE` con aislamiento por savepoint solo ante fallo, drenaje líder-seguidor, vaciado diferido `_drain_soon`, `PRAGMA synchronous=NORMAL` en WAL (Linux/Windows; `FULL` en macOS) y presupuesto de `8 ms` en hooks (`3 ms` de espera de cerrojo).
+- **Lecturas consolidadas y `yaml_lite.py` puro stdlib (`integration.py`, `status.py`, `dashboard/plugin_api.py`, `selfcost.py`, `yaml_lite.py`):** caché de `_owner_lessons`, vía rápida diaria para `_NOTICE_SHOWN_DAY`, conexión única `mode=ro` en `status.build` y `/snapshot` (adoptando el `system_check` más reciente del perfil líder), `selfcost.summary` seguro en solo lectura y parser YAML stdlib sin depender de `PyYAML`.
+
+### Integración profunda con Hermes Agent 1.0 y pasarela multiplex
+- **Linaje entre perfiles y `delegation.auto_resume` (`integration.py`):** registro de proceso compartido por `root_of(home)` para rutas `profile_routes` de `advanced-delegation` y respaldo de solo lectura en `state.db` (`_state_db_parent` / `_state_db_session`) tras reinicios de pasarela, sin filtrar lecciones privadas a terceros.
+- **Rutinas continuadas en Inbox y mensajes multimodales (`integration.py`, `signals.py`):** los turnos `cron` y `subagent` ya no contaminan `self.strangers`; `FeedbackSensor` extrae bloques multimodales, ignora mensajes sintéticos `"Your run was stopped by "` y trata la primera respuesta humana tras un `cron` como inicio limpio.
+- **Drenaje cortés (`polite drain`), `hermes doctor` 1.0 y OverlayFS (`autopilot.py`, `doctor.py`, `hermes_care.py`):** pausa automática durante actualizaciones de Hermes (`draining` / `.updating`), nuevas claves de `doctor` 1.0 (`custom_providers`, `retired_session_reset`, `dashboard_sign_in`), aislamiento de `tools` en `tool_keys`, apertura `mode=ro` de `state.db` (Regla HX015) y verificación de `/proc/<pid>/fd` en contenedores OverlayFS.
+
+### Motor de aprendizaje causal, caché de prompt y rigor estadístico
+- **Recuperaciones causales en el mismo turno y señales limpias (`signals.py`, `reflector.py`):** nueva tabla aditiva `recovery_daily` que registra qué programa CLI resolvió un fallo en el mismo turno y prioriza esas firmas en el reflector; salida `1` benigna de `grep`/`rg`/`diff`/`cmp` excluida de errores, pistas `command_failed` por programa (`git_exit_128`, `rg_exit_2`) y `manage_connections` en `NOT_LATENCY`.
+- **Orden determinista y evaluación provisional (`lessons.py`):** ordenación por `lesson.id` tras la selección top-K para proteger `prompt_caching.cache_ttl: auto`; persistencia provisional de `rate_before`, `rate_after` y `basis` (activando `lessons_helping` en el Índice de Evolución); plantillas `blocked_by_policy` bajo `240` caracteres y lectura directa de `rewriter_binaries` (`atlas-rtk`, `rtk-rewrite`).
+- **Memoria, skills y confusión experimental (`memory_care.py`, `skill_health.py`, `experiments.py`, `proposals.py`):** detección consultiva de contradicciones numéricas (`conflict`), escáner `_scan_memory_content` al restaurar memoria (`unsafe_content`), estratificación de skills sobre turnos con herramientas (`with_tools`) y marcado de ráfagas simultáneas (`concurrent >= 5`) como `confounded`.
+
+### Cero conflictos, guardián reforzado e interfaz renovada
+- **Analizador AST y catálogo ampliados (`environment.py`, `knowledge/`):** soporte de `BoolOp(Or/And)`, cadenas `elif`, `register_hook` por palabra clave, los 51 hooks de Hermes 1.0, nombre real en frontmatter de `SKILL.md`, cierre seguro ante `.usage.json` corrupto, SemVer 2.0 y metadatos verificados ampliados.
+- **Guardián en tiempo de ejecución (`guard.py`):** extracción anidada de `$(...)`, permiso para sondas `kill -0`, bloqueo de señales letales y borrados destructivos en intérpretes inline (`python -c`, `node -e`, `ruby -e`, `perl -e`) y bloqueo de subcomandos mutables `hermes evolution` invocados por el agente.
+- **Panel web y menú de terminal (`dashboard/dist/`, `menu.py`, `explain.py`):** desglose visual de las **5 partes del Índice de Evolución**, unidad explícita `%/llamada` vs `/día`, píldora `guardHost`, motivo explícito de rechazo al aplicar propuestas, control de secuencia entre pestañas, Markdown enriquecido y rutas `categoría/nombre` en `explain`.
+
 ## 0.14.2 — 2026-12-06
 
 Versión enfocada en **coexistencia cero-conflicto**, rendimiento no bloqueante en pasarelas multiperfil, precisión estática AST, justicia estadística en el Índice de Evolución y documentación moderna trilingüe (`EN` · `ES` · `PT-BR`) con capturas Retina actualizadas.

@@ -49,8 +49,13 @@ MARKER = "@@ATLAS-EVOLUTION-DOCTOR@@"
 # start a container).
 SKIP = ("_check_api_connectivity", "_check_npm_audit", "_check_web_dashboard_import", "_check_skills_hub",
         "_check_terminal_backend")
+HOST_ONLY_CHECKS = ("_check_profiles", "_check_gateway_supervision", "_check_security_advisories",
+                    "_check_path", "_check_linger")
 ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT",
-            "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SHELL")
+            "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+            "XDG_STATE_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "SHELL", "SSL_CERT_FILE", "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "HERMES_BUNDLED_PLUGINS", "UV_CACHE_DIR",
+            "UV_PYTHON_INSTALL_DIR")
 _PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")   # Hermes' rule for a profile name
 _CACHE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,88}")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -118,7 +123,10 @@ def done(payload):
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         from hermes_cli import doctor
-        from hermes_cli.left_core_migration import installs_held
+        try:
+            from hermes_cli.left_core_migration import installs_held
+        except ImportError:
+            installs_held = contextlib.nullcontext
     checks = list(doctor.DOCTOR_CHECKS)
 except BaseException as error:
     done({"error": "unavailable", "detail": type(error).__name__})
@@ -163,11 +171,12 @@ os._exit(0)
 """
 
 
-def _environment(home: Path) -> dict:
+def _environment(home: Path, *, skip_extra=()) -> dict:
     env = {key: os.environ[key] for key in ENV_KEEP if key in os.environ}
+    skips = list(dict.fromkeys([*SKIP, *skip_extra]))
     env.update({"HERMES_HOME": str(home), "NO_COLOR": "1", "TERM": "dumb", "PYTHONIOENCODING": "utf-8",
                 "PYTHONUTF8": "1", "ATLAS_EVOLUTION_PATH": json.dumps([item for item in sys.path if item]),
-                "ATLAS_EVOLUTION_SKIP": json.dumps(SKIP), "ATLAS_EVOLUTION_MARKER": MARKER})
+                "ATLAS_EVOLUTION_SKIP": json.dumps(skips), "ATLAS_EVOLUTION_MARKER": MARKER})
     return env
 
 
@@ -210,12 +219,12 @@ def _spawn(argv: list, *, env: dict, cwd: str, timeout: int) -> str:
     return out
 
 
-def run(home: Path, *, only=(), runner=None, timeout: int = TIMEOUT_SECONDS) -> dict:
+def run(home: Path, *, only=(), skip_extra=(), runner=None, timeout: int = TIMEOUT_SECONDS) -> dict:
     """Hermes' doctor checks for one profile, without network and without --fix: {ok, checks|error, seconds}."""
     home = Path(home)
     if runner is None and not (home / "config.yaml").is_file():
         return {"ok": False, "error": "not_a_profile"}
-    env = _environment(home)
+    env = _environment(home, skip_extra=skip_extra)
     env["ATLAS_EVOLUTION_LIMIT"] = str(timeout + 15)   # the checks' own end, should this process die (WATCHDOG)
     if only:
         env["ATLAS_EVOLUTION_ONLY"] = json.dumps(list(only))
@@ -320,6 +329,18 @@ KNOWN = (
            "Run `hermes -p {profile} doctor --fix`: it moves them (after `hermes -p {profile} backup --quick`).",
            "Rode `hermes -p {profile} doctor --fix`: ele os move (depois de `hermes -p {profile} backup --quick`).",
            "doctor --fix"),
+    _known(r"custom_providers|below the v12 migration floor", "custom_providers",
+           "config.yaml still uses the legacy `custom_providers` layout from an older Hermes.",
+           "O config.yaml ainda usa o formato antigo `custom_providers` de uma versão anterior do Hermes.",
+           "Run `hermes -p {profile} doctor --fix`: it migrates custom providers into `providers:` and keeps a backup.",
+           "Rode `hermes -p {profile} doctor --fix`: ele migra os provedores personalizados para `providers:` e guarda um backup.",
+           "doctor --fix"),
+    _known(r"session_reset|idle_reset", "retired_session_reset",
+           "config.yaml contains retired session reset keys that Hermes 1.0 replaced.",
+           "O config.yaml contém ajustes antigos de reinício de sessão que o Hermes 1.0 substituiu.",
+           "Run `hermes -p {profile} doctor --fix` to update the session reset fields cleanly.",
+           "Rode `hermes -p {profile} doctor --fix` para atualizar os campos de reinício de sessão.",
+           "doctor --fix"),
     _known(r"migrate config", "config_migrate",
            "config.yaml is from an older Hermes.", "O config.yaml é de um Hermes mais antigo.",
            "Run `hermes -p {profile} doctor --fix`: it migrates the file and keeps a backup.",
@@ -367,6 +388,12 @@ KNOWN = (
            "Dois perfis usam a mesma credencial de bot de chat, então os dois respondem ao mesmo chat.",
            "Keep that credential in one profile only: take it out of the other profile's .env.",
            "Deixe essa credencial num perfil só: tire-a do .env do outro perfil.", host=True),
+    _known(r"WEB_AUTH_TOKEN|dashboard.*sign-in|dashboard.*without login", "dashboard_sign_in",
+           "The Hermes web dashboard is reachable without an operator sign-in password.",
+           "O dashboard web do Hermes está acessível sem senha de login do operador.",
+           "Set up a dashboard login (`hermes dashboard`) so panel actions stay protected.",
+           "Configure um login no dashboard (`hermes dashboard`) para manter as ações do painel protegidas.",
+           "dashboard", host=True),
     _known(r"Add .* to your PATH", "path",
            "The `hermes` command is not on your PATH.", "O comando `hermes` não está no seu PATH.",
            "Add `export PATH=\"$HOME/.local/bin:$PATH\"` to your shell's startup file (~/.bashrc or ~/.zshrc).",
@@ -394,6 +421,8 @@ TITLES = {
     "sessions_recover": ("The session database is damaged", "O banco de sessões está danificado"),
     "linger": ("The gateway does not come back after a reboot", "O gateway não volta depois de reiniciar"),
     "config_root_keys": ("config.yaml has settings in the wrong place", "O config.yaml tem ajustes no lugar errado"),
+    "custom_providers": ("config.yaml still uses legacy custom_providers", "O config.yaml ainda usa custom_providers antigo"),
+    "retired_session_reset": ("config.yaml has retired session reset keys", "O config.yaml tem chaves antigas de reinício de sessão"),
     "config_migrate": ("config.yaml is from an older Hermes", "O config.yaml é de um Hermes mais antigo"),
     "max_iterations": ("An old setting in .env overrides config.yaml", "Um ajuste antigo no .env passa por cima do config.yaml"),
     "memory_off": ("The memory provider is off", "O provedor de memória está desligado"),
@@ -403,6 +432,7 @@ TITLES = {
     "cron_disk": ("The disk of the scheduled tasks is almost full", "O disco das tarefas agendadas está quase cheio"),
     "gateway_multiplex": ("One gateway per profile is still running", "Ainda roda um gateway por perfil"),
     "duplicate_credential": ("Two profiles answer the same chat", "Dois perfis respondem ao mesmo chat"),
+    "dashboard_sign_in": ("The dashboard has no sign-in configured", "O dashboard está sem login configurado"),
     "path": ("The hermes command is not on the PATH", "O comando hermes não está no PATH"),
 }
 
@@ -533,7 +563,9 @@ def findings(profile: str, home: Path, result: dict, *, lang: str = "en") -> lis
             found.append(_finding("doctor_issue", profile, told["subject"], risk="medium" if check["name"] in (
                 "_check_state_db", "_check_cron_store", "_check_gateway_supervision", "_check_config_file",
                 "_check_env_file") else "low",
-                evidence={"hermes": text[:600], "key": told["key"], "tools": tools[:12], "section": check["section"],
+                evidence={"hermes": text[:600], "key": told["key"],
+                          "tools": tools[:12] if told["key"] == "tool_keys" else [],
+                          "section": check["section"],
                           "manual": text in check["manual"], "host": told["host"]},
                 command=told["command"]))
     return found
@@ -637,7 +669,13 @@ def collect(home: Path, rows_: list[dict], *, now: float, deadline: float | None
         runs = stored(conn)
     names = {row["profile"] for row in rows_}
     runs = current({name: item for name, item in runs.items() if name in names}, now=now)
-    order = sorted(rows_, key=lambda row: (-(row.get("sessions_7d") or 0), row["profile"]))
+    host_checked = any(
+        0 <= now - float((item or {}).get("at") or 0) < EVERY_SECONDS
+        and isinstance((item or {}).get("result"), dict) and (item or {})["result"].get("ok")
+        and not (item or {}).get("profile_only")
+        for item in runs.values()
+    ) if not force else False
+    order = sorted(rows_, key=lambda row: (-(row.get("sessions_7d") or 0), row["profile"] != "default", row["profile"]))
     for row in order:
         name = row["profile"]
         if not _PROFILE.fullmatch(name):
@@ -653,7 +691,11 @@ def collect(home: Path, rows_: list[dict], *, now: float, deadline: float | None
         free = _memory_available() if runner is None else None
         if free is not None and free < MEMORY_FLOOR:
             break   # tried again at the next pass
-        runs[name] = {"at": now, "result": run(Path(row["home"]), runner=runner)}
+        skip_host = bool(host_checked and runner is None)
+        res = run(Path(row["home"]), skip_extra=HOST_ONLY_CHECKS if skip_host else (), runner=runner)
+        runs[name] = {"at": now, "result": res, **({"profile_only": True} if skip_host else {})}
+        if res.get("ok") and not skip_host:
+            host_checked = True
     with experience(home) as conn:
         conn.execute("INSERT OR REPLACE INTO cursor(key, value) VALUES ('doctor_runs', ?)", (json.dumps(runs),))
     return runs

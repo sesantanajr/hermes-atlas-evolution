@@ -55,13 +55,14 @@ IDLE_PROFILE_DAYS = 30
 LEAD_PASS_SECONDS = 2 * 86_400
 LOCK_WAIT_SECONDS = 10   # the shared state's lock is waited for this long at most
 SIMILAR = 0.6
-FIRST_WINS = ("transform_tool_result", "transform_terminal_output", "transform_llm_output")
+FIRST_WINS = ("transform_tool_result", "transform_terminal_output", "transform_llm_output",
+              "transform_api_error_classification", "pre_verify")
 KINDS = ("plugin_removed", "plugin_transform_overlap", "plugin_transform_protected", "plugin_transform_unclear",
          "plugin_hints_overlap",
          "plugin_duplicate", "plugin_unused", "plugin_leftover", "plugin_update", "plugin_obsolete", "self_missing",
          "self_off", "profile_idle", "skills_unused", "skills_duplicate", "skills_similar", "skills_shared",
          "doctor_cache", "doctor_checkpoints", "doctor_security", "doctor_issue")
-_TOOLISH = {"tool_name", "tool", "name", "function_name", "tool_id", "ferramenta", "nome_ferramenta"}
+_TOOLISH = {"tool_name", "tool", "name", "function_name", "tool_id", "ferramenta", "nome_ferramenta", "nome", "base"}
 _ARGSISH = {"args", "arguments", "tool_args", "tool_input", "params", "kwargs_args"}
 _STATUSISH = {"status", "env_status", "outcome"}
 _OK_STATUSES = frozenset({"ok", "success", "succeeded", "completed"})
@@ -71,7 +72,10 @@ _PLUGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _LEFTOVER = re.compile(r"\.install-[A-Za-z0-9_-]{1,64}")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _WORD = re.compile(r"[a-zà-ú0-9]{4,}")
-_HOOK_NAMES = re.compile(r"(pre|post|on|transform)_[a-z_]{2,60}")
+_HOOK_NAMES = re.compile(
+    r"(?:pre|post|on|transform|subagent|kanban_task)_[a-z_]{2,60}"
+    r"|api_request_error|gateway_platform_event|agent_loop_stopped"
+)
 
 
 class ScanTimeout(Exception):
@@ -384,7 +388,13 @@ def _read_config(home: Path):
     try:
         import yaml
     except ImportError:
-        return None
+        from . import yaml_lite
+
+        try:
+            data = yaml_lite.safe_load(text) if text.strip() else {}
+        except (ValueError, RecursionError, MemoryError):
+            return None
+        return data if isinstance(data, dict) else None
     try:
         data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) if text.strip() else {}
     except (yaml.YAMLError, ValueError, RecursionError, MemoryError):
@@ -818,12 +828,17 @@ def _literal_strings(value) -> set[str] | None:
 
 def _tool_vars_of(function) -> set[str]:
     """Names in `function` holding the tool's name (parameters in `_TOOLISH` and local string aliases of them)."""
-    found = set(_TOOLISH)
+    fn_args = getattr(function, "args", None)
+    if fn_args is not None:
+        params = {a.arg for a in (*fn_args.posonlyargs, *fn_args.args, *fn_args.kwonlyargs)}
+        found = params & _TOOLISH
+    else:
+        found = set(_TOOLISH)
     for _ in range(2):
         for node in ast.walk(function):
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if any(isinstance(sub, ast.Name) and sub.id in found for sub in ast.walk(node.value)):
+                if _toolish(node.value, found):
                     for target in targets:
                         if isinstance(target, ast.Name):
                             found.add(target.id)
@@ -859,11 +874,19 @@ def _strings_of(node, constants) -> set[str] | None:
 
 def _compare(node, constants, tool_vars: set[str] = _TOOLISH) -> tuple[bool, set[str]] | None:
     """(positive, names) of a test on the tool's name: positive when the test is true for exactly those names
-    (`==`, `in`, `.get()`), negative when it is true for every other name (`!=`, `not in`); None when it is no such
-    test. `not <test>` flips it."""
+    (`==`, `in`, `.get()`, or `a in S or b in S`), negative when it is true for every other name (`!=`, `not in`, or
+    `a not in S and b not in S`); None when it is no such test. `not <test>` flips it."""
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
         inner = _compare(node.operand, constants, tool_vars)
         return None if inner is None else (not inner[0], inner[1])
+    if isinstance(node, ast.BoolOp) and node.values:
+        parts = [_compare(val, constants, tool_vars) for val in node.values]
+        if all(part is not None for part in parts):
+            if isinstance(node.op, ast.Or) and all(part[0] for part in parts):
+                return True, set().union(*(part[1] for part in parts))
+            if isinstance(node.op, ast.And) and all(not part[0] for part in parts):
+                return False, set().union(*(part[1] for part in parts))
+        return None
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
         left, right, op = node.left, node.comparators[0], node.ops[0]
         if _toolish(right, tool_vars) and not _toolish(left, tool_vars):
@@ -912,7 +935,7 @@ def _predicate_matcher(function, constants: dict[str, set[str]], regexes: dict[s
         for node in ast.walk(function):
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if any(isinstance(sub, ast.Name) and sub.id in tool_vars for sub in ast.walk(node.value)):
+                if _toolish(node.value, tool_vars):
                     for target in targets:
                         if isinstance(target, ast.Name):
                             tool_vars.add(target.id)
@@ -930,7 +953,21 @@ def _predicate_matcher(function, constants: dict[str, set[str]], regexes: dict[s
             return regexes[expr.func.value.id]
         return None
 
-    for stmt in getattr(function, "body", ()):
+    def flat_stmts(body) -> list:
+        out = []
+        for item in body:
+            if isinstance(item, ast.If) and item.orelse:
+                out.append(ast.If(test=item.test, body=item.body, orelse=[]))
+                out.extend(flat_stmts(item.orelse))
+            else:
+                out.append(item)
+        return out
+
+    for stmt in flat_stmts(getattr(function, "body", ())):
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.Expr)):
+            if isinstance(stmt, ast.Expr) and not (isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)):
+                return None   # side-effect call, not a docstring
+            continue
         if isinstance(stmt, ast.If):
             if len(stmt.body) == 1 and isinstance(stmt.body[0], ast.Return) \
                     and isinstance(stmt.body[0].value, ast.Constant):
@@ -964,6 +1001,8 @@ def _predicate_matcher(function, constants: dict[str, set[str]], regexes: dict[s
                 exact_allow |= cmp[1]
             else:
                 return None
+        else:
+            return None
     if not exact_allow and not allow_re:
         return None
     return {"tools": sorted(exact_allow), "allow_re": allow_re, "veto_re": veto_re}
@@ -1058,6 +1097,8 @@ def _scope_detail(function, functions, constants, regexes=None, depth: int = 0,
     excluded: set[str] = set()
     predicates: list[dict] = []
     unknown = False
+    has_value_returns = any(isinstance(n, ast.Return) and not _exits([n], allow_tuple_none=helper)
+                            for n in ast.walk(function))
     for node in ast.walk(function):
         if isinstance(node, ast.If):
             tests = [node.test]
@@ -1065,6 +1106,9 @@ def _scope_detail(function, functions, constants, regexes=None, depth: int = 0,
             if isinstance(node.test, ast.BoolOp):
                 tests, joined = node.test.values, type(node.test.op)
             leaves = _exits(node.body, allow_tuple_none=helper)
+            branch_returns = (not has_value_returns) or any(
+                isinstance(n, ast.Return) and not _exits([n], allow_tuple_none=helper) for n in ast.walk(node)
+            )
             for test in tests:
                 found = _compare(test, constants, tool_vars)
                 if found is not None:
@@ -1076,6 +1120,8 @@ def _scope_detail(function, functions, constants, regexes=None, depth: int = 0,
                             excluded |= names
                         else:
                             only |= names
+                    elif not branch_returns:
+                        continue   # preprocessing normalization (e.g. `if tool == "tool_call": tool = ...`), not a filter
                     elif joined is ast.Or and len(tests) > 1:
                         unknown = True   # it acts when another condition holds too
                     elif positive:
@@ -1412,14 +1458,25 @@ def code_hooks(folder: Path, budget: dict | None = None) -> dict | None:
             name = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id if isinstance(node.func, ast.Name) else ""
             if "hook" not in name.lower():
                 continue
+            hook = None
+            callback = None
             for index, argument in enumerate(node.args[:-1]):
                 if isinstance(argument, ast.Constant) and isinstance(argument.value, str) \
                         and _HOOK_NAMES.fullmatch(argument.value):
+                    hook = argument.value
                     callback = node.args[index + 1]
                     break
-            else:
+            if hook is None and node.keywords:
+                kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+                hook_node = kw_map.get("hook") or kw_map.get("hook_name") or kw_map.get("name") or (
+                    node.args[0] if node.args else None
+                )
+                cb_node = kw_map.get("callback") or kw_map.get("handler") or kw_map.get("fn")
+                if isinstance(hook_node, ast.Constant) and isinstance(hook_node.value, str) \
+                        and _HOOK_NAMES.fullmatch(hook_node.value) and cb_node is not None:
+                    hook, callback = hook_node.value, cb_node
+            if hook is None or callback is None:
                 continue
-            hook = argument.value
             function = _resolve_callback(callback, functions)
             entry = hooks.setdefault(hook, {"scopes": [], "matchers": [], "outcomes": [], "rewrites": False})
             if function is None:
@@ -1574,8 +1631,37 @@ def load_order(items: list[dict]) -> list[dict]:
     return [by_name[name] for name in order]
 
 
+def _apply_known_transforms(hooks: dict | None, meta: dict, folder_name: str, known_plugins: dict) -> dict | None:
+    """Refine `transform_tool_result` scope from verified `knowledge/plugins.json` metadata when static AST analysis
+    left the scope broad (`any` or `unknown` without a predicate matcher)."""
+    if hooks is None:
+        return None
+    note = known_plugins.get(meta["name"]) or known_plugins.get(folder_name)
+    transforms = note.get("transforms") if isinstance(note, dict) else None
+    if not (isinstance(transforms, list) and transforms):
+        return hooks
+    existing = hooks.get("transform_tool_result")
+    has_transform = isinstance(existing, dict) or "transform_tool_result" in (meta.get("provides_hooks") or ())
+    if not has_transform:
+        return hooks
+    if isinstance(existing, dict) and existing.get("scope") in ("only", "except"):
+        return hooks
+    if isinstance(existing, dict) and isinstance(existing.get("matcher"), dict):
+        return hooks
+    refined = {"scope": "only", "tools": sorted({str(t) for t in transforms if isinstance(t, str) and t}),
+               "rewrites": False}
+    if isinstance(existing, dict) and existing.get("outcomes") in ("ok", "error"):
+        refined["outcomes"] = existing["outcomes"]
+    hooks = dict(hooks)
+    hooks["transform_tool_result"] = refined
+    return hooks
+
+
 def _plugins_of(home: Path, enabled, disabled, bundled: Path | None, *, now: float, budget: dict) -> tuple[list, list]:
     """The plugins a profile has (its own folder, and the bundled ones it enables) and leftover install folders."""
+    from .ecosystem import knowledge
+
+    known_plugins = (knowledge().get("plugins") or {})
     found, leftovers = [], []
     sources = [("profile", Path(home) / "plugins")]
     if bundled is not None:
@@ -1618,13 +1704,15 @@ def _plugins_of(home: Path, enabled, disabled, bundled: Path | None, *, now: flo
             repo, sha = git_origin(path) if origin == "profile" and not linked else ("", "")
             size, newest = _size(path) if origin == "profile" and not linked else (0, 0.0)
             record = install_record(home, meta["name"], entry.name) if origin == "profile" else {}
+            hooks = _apply_known_transforms(code_hooks(path, budget), meta, entry.name, known_plugins) \
+                if state == "enabled" else {}
             found.append({"folder": entry.name, "name": meta["name"], "version": meta["version"], "kind": meta["kind"],
                           "description": meta["description"], "declared_hooks": meta["provides_hooks"],
                           "requires": meta["requires_plugins"], "origin": origin, "state": state, "repo": repo,
                           "sha": sha, "bytes": size, "changed": newest, "linked": linked,
                           "source": str(record.get("source") or "")[:300], "allow_removed": record.get("allow_removed") is True,
                           "pinned": str(record.get("pinned") or "")[:40],
-                          "hooks": code_hooks(path, budget) if state == "enabled" else {}})
+                          "hooks": hooks})
             if len(found) >= PLUGIN_MAX:
                 break
     return found, leftovers
@@ -1788,16 +1876,47 @@ def _skill_text(path: Path | str) -> tuple[str, str, str, str] | None:
     return parsed
 
 
+def _hub_installed(base: Path) -> set[str]:
+    """Skills installed from the Hermes Skills Hub (`skills/.hub/lock.json`), kept as reference libraries by choice."""
+    raw = read_text(base / ".hub" / "lock.json", 2 * 1024 * 1024)
+    if not raw:
+        return set()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return set()
+    items = data.get("installed") if isinstance(data, dict) else None
+    if isinstance(items, dict):
+        return {str(k) for k in items} | {
+            str(v.get("name")) for v in items.values() if isinstance(v, dict) and v.get("name")
+        }
+    if isinstance(items, list):
+        return {str(v.get("name") or v.get("slug") or "") for v in items if isinstance(v, dict)} - {""}
+    return set()
+
+
 def _skills_of(home: Path) -> list[dict]:
     base = Path(home) / "skills"
     if not _is_dir(base):
         return []
     bundled = _bundled(base)
-    try:
-        usage = json.loads(read_text(base / ".usage.json", 8 * 1024 * 1024) or "{}")
-    except ValueError:
-        usage = {}
-    usage = usage if isinstance(usage, dict) else {}
+    hub = _hub_installed(base)
+    usage_path = base / ".usage.json"
+    usage_unreadable = False
+    usage: dict = {}
+    if os.path.lexists(usage_path):
+        raw_usage = read_text(usage_path, 8 * 1024 * 1024)
+        if raw_usage is None:
+            usage_unreadable = True
+        else:
+            try:
+                parsed_usage = json.loads(raw_usage or "{}")
+                if isinstance(parsed_usage, dict):
+                    usage = parsed_usage
+                else:
+                    usage_unreadable = True
+            except ValueError:
+                usage_unreadable = True
     found = []
     root = os.fspath(base)
     cut, dirname, basename = len(root) + 1, os.path.dirname, os.path.basename
@@ -1809,13 +1928,23 @@ def _skills_of(home: Path) -> list[dict]:
         parent = dirname(path)
         folder = basename(parent)
         relative = parent[cut:] if os.sep == "/" else parent[cut:].replace(os.sep, "/")
-        record = usage.get(folder) if isinstance(usage.get(folder), dict) else {}
-        found.append({"folder": folder, "path": relative, "name": name or folder,
+        skill_name = name or folder
+        record = None
+        for candidate_key in (skill_name, folder, relative):
+            if candidate_key and isinstance(usage.get(candidate_key), dict):
+                record = usage[candidate_key]
+                break
+        record = record or {}
+        activity = [ts for ts in (_iso(record.get("last_used_at")), _iso(record.get("last_viewed_at")),
+                                  _iso(record.get("last_patched_at"))) if ts is not None]
+        is_hub = record.get("created_by") == "installed" or skill_name in hub or folder in hub or relative in hub
+        found.append({"folder": folder, "path": relative, "name": skill_name,
                       "description": description, "sha": sha, "body_sha": body_sha,
-                      "last_used": _iso(record.get("last_used_at")), "created": _iso(record.get("created_at")),
+                      "last_used": max(activity) if activity else None, "created": _iso(record.get("created_at")),
                       "uses": record.get("use_count") if type(record.get("use_count")) is int else 0,
                       "pinned": record.get("pinned") is True, "locked": record.get("locked") is True,
-                      "bundled": folder in bundled or (name or folder) in bundled,
+                      "installed": is_hub, "usage_unreadable": usage_unreadable,
+                      "bundled": folder in bundled or skill_name in bundled or skill_name == "plan",
                       "state": record.get("state") if isinstance(record.get("state"), str) else "active"})
     return found
 
@@ -1859,6 +1988,35 @@ def _created(home: Path) -> float | None:
     return float(oldest)
 
 
+def _evolution_turns(home: Path, *, now: float, days: int) -> int:
+    """Turns or tool-call days recorded in `evolution.sqlite3` for subagent-only worker profiles (such as `profile_routes`
+    targets) whose turns run under the parent's `state.db` instead of creating local `state.db` session rows."""
+    db_path = Path(home) / "evolution" / "evolution.sqlite3"
+    if not db_path.is_file():
+        return 0
+    import sqlite3
+
+    from .experience import day_offset
+
+    since_day = day_offset(now, days - 1)
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        turns = int(conn.execute("SELECT COALESCE(SUM(turns), 0) FROM turn_daily WHERE day >= ?", (since_day,)).fetchone()[0] or 0)
+        if turns > 0:
+            return turns
+        calls = int(conn.execute("SELECT COALESCE(SUM(calls), 0) FROM tool_daily WHERE day >= ?", (since_day,)).fetchone()[0] or 0)
+        return 1 if calls > 0 else 0
+    except Exception:
+        return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def scan_profile(name: str, home: Path, *, now: float, read_config, bundled: Path | None, sessions,
                  budget: dict | None = None) -> dict:
     config = read_config(home)
@@ -1868,11 +2026,17 @@ def scan_profile(name: str, home: Path, *, now: float, read_config, bundled: Pat
     section = config.get("plugins") if isinstance(config, dict) else None
     entries = section.get("entries") if isinstance(section, dict) else None
     entries = entries if isinstance(entries, dict) else {}
+    sess_7d = sessions(home, since=now - 7 * 86_400) or 0
+    sess_30d = sessions(home, since=now - IDLE_PROFILE_DAYS * 86_400) or 0
+    if sess_7d == 0:
+        sess_7d = _evolution_turns(home, now=now, days=7)
+    if sess_30d == 0:
+        sess_30d = max(sess_7d, _evolution_turns(home, now=now, days=IDLE_PROFILE_DAYS))
     return {"profile": name, "home": str(home),
             # a profile Hermes never configured has no config.yaml: nothing is proposed or run for it
             "config_read": isinstance(config, dict) and (Path(home) / "config.yaml").is_file(),
-            "sessions_7d": sessions(home, since=now - 7 * 86_400) or 0,
-            "sessions_30d": sessions(home, since=now - IDLE_PROFILE_DAYS * 86_400) or 0,
+            "sessions_7d": sess_7d,
+            "sessions_30d": sess_30d,
             "created": _created(home),
             "plugins": plugins, "leftovers": leftovers, "skills": _skills_of(home),
             "self": has_plugin(home, config),
@@ -1973,13 +2137,28 @@ def _protected(item: dict, notes: dict) -> bool:
     return item["name"] == PLUGIN_ID or isinstance(note, dict) and note.get("protect") is True
 
 
+def _semver_key(text: str) -> tuple[tuple[int, ...], int, tuple[tuple[int, int | str], ...]] | None:
+    """SemVer 2.0 comparison key: `(numeric_core, is_release, prerelease_parts)`. A final release (`is_release=1`)
+    sorts above any prerelease of the same core (`1.0.0 > 1.0.0-rc.1`), and build metadata (`+...`) is ignored."""
+    cleaned = str(text or "").strip().lstrip("vV").split("+", 1)[0]
+    if not cleaned:
+        return None
+    core_str, sep, pre_str = cleaned.partition("-")
+    core_parts = core_str.split(".")
+    if not core_parts or not all(part.isdigit() for part in core_parts):
+        return None
+    core = tuple(int(part) for part in (core_parts + ["0", "0", "0"])[:4])
+    if not sep:
+        return core, 1, ()
+    pre = tuple((0, int(p)) if p.isdigit() else (1, p) for p in pre_str.split("."))
+    return core, 0, pre
+
+
 def _newer(candidate: str, current: str) -> bool:
-    def parts(text):
-        return [int(piece) if piece.isdigit() else 0 for piece in re.split(r"[.\-+]", text.lstrip("v"))[:4]]
-    try:
-        return parts(candidate) > parts(current)
-    except ValueError:
+    cand_key, curr_key = _semver_key(candidate), _semver_key(current)
+    if cand_key is None or curr_key is None:
         return False
+    return cand_key > curr_key
 
 
 def _self_install(source: list | None) -> str:
@@ -2124,14 +2303,15 @@ def profile_findings(row: dict, catalog: dict, known: dict, *, now: float, fleet
                               command="hermes profile list"))
     # Skills (Hermes' bundled ones left out): unused, the same text twice, near twins.
     skills = [item for item in row["skills"] if item["state"] == "active" and not item.get("bundled")]
-    unused = [item for item in skills if not (item["pinned"] or item["locked"])
+    unused = [item for item in skills if not (item["pinned"] or item["locked"] or item.get("installed")
+                                              or item.get("usage_unreadable"))
               and now - (item["last_used"] or item["created"] or now) > UNUSED_SKILL_DAYS * 86_400]
     if unused:
         unused.sort(key=lambda item: item["last_used"] or item["created"] or 0)
         found.append(_finding("skills_unused", profile, "", risk="low",
                               evidence={"count": len(unused), "days": UNUSED_SKILL_DAYS, "total": len(skills),
                                         "skills": [item["folder"] for item in unused][:40]},
-                              command=_cmd(profile, f"curator archive {_q(unused[0]['folder'])}")))
+                              command=_cmd(profile, f"curator archive {_q(unused[0]['name'] or unused[0]['folder'])}")))
     by_text: dict[str, list] = {}
     for item in skills:
         by_text.setdefault(item["body_sha"], []).append(item)
@@ -2141,7 +2321,7 @@ def profile_findings(row: dict, catalog: dict, known: dict, *, now: float, fleet
             found.append(_finding("skills_duplicate", profile, group[1]["folder"], risk="low",
                                   evidence={"keep": group[0]["folder"], "copies": [item["folder"] for item in group],
                                             "used": bool(group[0]["uses"])},
-                                  command=_cmd(profile, f"curator archive {_q(group[1]['folder'])}")))
+                                  command=_cmd(profile, f"curator archive {_q(group[1]['name'] or group[1]['folder'])}")))
     ordered = sorted(skills, key=lambda item: item["folder"])[:400]
     pairs = similar_pairs([_words(item["description"] or item["name"]) for item in ordered],
                           [item["body_sha"] for item in ordered])

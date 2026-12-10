@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -135,7 +136,10 @@ def summary(conn, *, now: float) -> dict | None:
                 entry["warm_slow"] = True
             entry["max_ms"] = max(entry["max_ms"], float(item.get("max_ms") or 0))
     if stale:
-        conn.executemany("DELETE FROM cursor WHERE key=?", [(key,) for key in stale])
+        try:
+            conn.executemany("DELETE FROM cursor WHERE key=?", [(key,) for key in stale])
+        except sqlite3.OperationalError:   # read-only connection (status/panel snapshot): cleaned at next persist()
+            pass
     if not merged:
         return None
     hooks = {}

@@ -58,10 +58,10 @@ TEMPLATES = {
         "`{tool}`: re-read the current text and use an exact, unique `old_string` (add surrounding lines) before patching again.",
         "`{tool}`: releia o trecho atual e use um `old_string` exato e único (inclua linhas vizinhas) antes de tentar de novo."),
     "blocked_by_policy": (False,
-        "`{tool}`: this kind of command is blocked by the safety policy. Do not retry it or look for another way to the "
-        "same result; tell the user what you needed and let them decide.",
-        "`{tool}`: esse tipo de comando é bloqueado pela política de segurança. Não repita nem procure outro caminho para o "
-        "mesmo resultado; diga ao usuário do que precisava e deixe que ele decida."),
+        "`{tool}`: that kind of command or flag was blocked by security policy. Never bypass safety rules; "
+        "use plain authorized commands or ask the user.",
+        "`{tool}`: esse tipo de comando ou flag foi bloqueado pela política de segurança. Nunca contorne regras de "
+        "segurança; use o comando padrão autorizado ou peça ao usuário."),
     "timeout": (False,
         "`{tool}` timed out before. Split the work, run long jobs in the background, or set an explicit longer limit.",
         "`{tool}` já estourou o tempo. Divida o trabalho, rode tarefas longas em segundo plano ou defina um limite maior explícito."),
@@ -234,6 +234,18 @@ def _owner_by_key(conn: sqlite3.Connection) -> dict[str, int]:
             if owner.get(signature):
                 key = _text_key(tool, klass, hint)
                 found[key] = found.get(key, 0) + owner[signature]
+    return found
+
+
+def _total_by_key(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """(total failures, max sessions) per lesson sentence across signatures that render the same template sentence."""
+    found: dict[str, tuple[int, int]] = {}
+    for tool, klass, hint, total, sessions in conn.execute(
+        "SELECT tool, klass, hint, total, sessions FROM failure"
+    ).fetchall():
+        key = _text_key(tool, klass, hint)
+        prev_total, prev_sessions = found.get(key, (0, 0))
+        found[key] = (prev_total + int(total or 0), max(prev_sessions, int(sessions or 0)))
     return found
 
 
@@ -444,9 +456,29 @@ def _obsolete(conn: sqlite3.Connection, *, now: float) -> list[int]:
 
 
 def rewriter_binaries(conn: sqlite3.Connection) -> set[str]:
-    """Binaries seen missing only after another plugin rewrote the command (`rewritten_command` failures)."""
-    return {row[0] for row in conn.execute(
+    """Binaries seen missing after another plugin rewrote the command (`rewritten_command` failures), plus binaries
+    owned by terminal-rewrite plugins installed in this profile (e.g. `rtk` for `atlas-rtk` / `rtk-rewrite`), so
+    replayed history or runs without `pre_tool_call` never teach the agent about another plugin's missing binary."""
+    found = {row[0] for row in conn.execute(
         "SELECT DISTINCT hint FROM failure WHERE klass='rewritten_command' AND hint != ''").fetchall()}
+    try:
+        import json
+        from pathlib import Path
+
+        db_rows = conn.execute("PRAGMA database_list").fetchall()
+        db_file = next((r[2] for r in db_rows if len(r) >= 3 and r[1] == "main" and r[2]), "")
+        if isinstance(db_file, str) and db_file:
+            plugins_dir = Path(db_file).resolve().parent.parent / "plugins"
+            if plugins_dir.is_dir():
+                known_path = Path(__file__).resolve().parent / "knowledge" / "plugins.json"
+                known = (json.loads(known_path.read_text(encoding="utf-8")).get("plugins") or {})
+                for name, meta in known.items():
+                    bins = meta.get("rewriter_binaries") if isinstance(meta, dict) else None
+                    if isinstance(bins, list) and (plugins_dir / name).is_dir():
+                        found.update(str(b) for b in bins if isinstance(b, str) and b)
+    except Exception:
+        pass
+    return found
 
 
 def tidy(conn: sqlite3.Connection, *, now: float) -> int:
@@ -622,8 +654,11 @@ def playbook(conn: sqlite3.Connection, *, lang: str = "en", limit: int = 8, max_
     `chosen`, when given, receives the ids of the lessons in the text (so a caller can count them later
     without writing during the read). `templates_only` (a chat where someone else may be on the other side)
     leaves out lessons written by the operator, the reflector or the agent: free text that was never meant
-    for a third party. Template lessons of one cause on several tools share one sentence (0.14.0)."""
-    lines, used = [], max(len(HEADERS.get(lang, HEADERS["en"])), len(MIXED_HEADERS.get(lang, MIXED_HEADERS["en"])))
+    for a third party. Template lessons of one cause on several tools share one sentence (0.14.0). Selected
+    bullets are emitted in deterministic lesson-id order so day-to-day failure-count swaps among the same
+    active top-K lessons never permute the prompt prefix and invalidate LLM prompt caches."""
+    selected: list[tuple[int, str]] = []
+    used = max(len(HEADERS.get(lang, HEADERS["en"])), len(MIXED_HEADERS.get(lang, MIXED_HEADERS["en"])))
     written_by_hand = False
     chosen = [] if chosen is None else chosen
     written: set[str] = set()
@@ -633,10 +668,10 @@ def playbook(conn: sqlite3.Connection, *, lang: str = "en", limit: int = 8, max_
         sentence = render_group(group, lang) if len(group) > 1 else render(row, lang)
         if len(group) > 1 and sentence and sentence not in written and used + len(sentence) + 3 <= max_chars:
             written.add(sentence)
-            lines.append("- " + sentence)
+            selected.append((int(row["id"]), "- " + sentence))
             used += len(sentence) + 3
             chosen.extend(item["id"] for item in group)
-            if len(lines) >= limit:
+            if len(selected) >= limit:
                 break
             continue
         if len(group) > 1:   # the merged sentence does not fit: its first lesson alone may
@@ -647,14 +682,16 @@ def playbook(conn: sqlite3.Connection, *, lang: str = "en", limit: int = 8, max_
         if not sentence or used + len(sentence) + 3 > max_chars:
             continue
         written.add(sentence)
-        lines.append("- " + sentence)
+        selected.append((int(row["id"]), "- " + sentence))
         used += len(sentence) + 3
         chosen.append(row["id"])
         written_by_hand = written_by_hand or row["origin"] != "derived"
-        if len(lines) >= limit:
+        if len(selected) >= limit:
             break
-    if not lines:
+    if not selected:
         return ""
+    selected.sort(key=lambda item: item[0])
+    lines = [line for _, line in selected]
     if mark_shown:
         import time
 
@@ -668,7 +705,8 @@ def owner_lessons(conn: sqlite3.Connection, *, lang: str = "en", chosen: list | 
     to OWNER_LIMIT lines and OWNER_MAX_CHARS: for a chat the owner turned out to be in. Empty when there are none.
     `chosen` receives their ids."""
     header = OWNER_HEADERS.get(lang, OWNER_HEADERS["en"])
-    lines, used, written = [], len(header), set()
+    selected: list[tuple[int, str]] = []
+    used, written = len(header), set()
     chosen = [] if chosen is None else chosen
     for row in active_lessons(conn):
         if templated(row):
@@ -677,12 +715,15 @@ def owner_lessons(conn: sqlite3.Connection, *, lang: str = "en", chosen: list | 
         if not sentence or sentence in written or used + len(sentence) + 3 > OWNER_MAX_CHARS:
             continue
         written.add(sentence)
-        lines.append("- " + sentence)
+        selected.append((int(row["id"]), "- " + sentence))
         used += len(sentence) + 3
         chosen.append(row["id"])
-        if len(lines) >= OWNER_LIMIT:
+        if len(selected) >= OWNER_LIMIT:
             break
-    return header + "\n" + "\n".join(lines) if lines else ""
+    if not selected:
+        return ""
+    selected.sort(key=lambda item: item[0])
+    return header + "\n" + "\n".join(line for _, line in selected)
 
 
 def shown(conn: sqlite3.Connection, lesson_ids, *, now: float) -> None:
@@ -880,11 +921,19 @@ def evaluate(conn: sqlite3.Connection, *, now: float, mode: str = "suggest", his
             if history_until is not None and start - BASELINE_DAYS * 86_400 < history_until:
                 continue
             base_failures, base_calls = _counts(conn, row["signature"], row["tool"], window, day_offset(start, 1))
+            has_start_day = partial
             if partial:
                 snapshot = conn.execute("SELECT failures, calls FROM lesson_activation WHERE lesson_id=? AND activated=?",
                                         (row["id"], row["activated"])).fetchone()
                 base_failures, base_calls = base_failures + snapshot[0], base_calls + snapshot[1]
-            base_days = _baseline_days(conn, row["signature"], window, start, partial)
+            elif same_day and base_failures == 0:
+                # Migrated, imported, or backfilled activation without a `lesson_activation` snapshot: `after_start`
+                # begins strictly on `day_offset(start, -1)` (tomorrow), so `start_day` has zero overlap with `after`.
+                day_f, day_c = _counts(conn, row["signature"], row["tool"], start_day, start_day)
+                if day_f > 0:
+                    base_failures, base_calls = day_f, base_calls + day_c
+                    has_start_day = True
+            base_days = _baseline_days(conn, row["signature"], window, start, has_start_day)
             conn.execute("UPDATE lesson SET baseline_failures=?, baseline_calls=? WHERE id=?",
                          (base_failures, base_calls, row["id"]))
             conn.execute("UPDATE lesson_measure SET baseline_days=? WHERE lesson_id=? AND activated=?",
@@ -904,8 +953,8 @@ def evaluate(conn: sqlite3.Connection, *, now: float, mode: str = "suggest", his
             # Its whole baseline was counted the old way, so no before-and-after comparison is sound (0.12.0): it keeps
             # the verdict it had then, except "effective", which up to 0.13.0 could come from as little as 20 calls
             # (MIN_EXPECTED_FAILURES): that one is dropped. What the agent did while reading the lesson still counts:
-            # its failure happening STILL_FAILING times in the after window, at no lower a rate than the one measured
-            # before, says it does not help.
+            # its failure happening STILL_FAILING times in the after window, at no lower a rate than a positive baseline
+            # measured before, says it does not help; without a positive baseline, it can only be inconclusive.
             verdict = row["verdict"] if row["verdict"] in VERDICTS and row["verdict"] != "effective" else None
             before, after = row["rate_before"] or 0.0, row["rate_after"] or 0.0
             basis = row["measured_basis"] or ""
@@ -916,7 +965,10 @@ def evaluate(conn: sqlite3.Connection, *, now: float, mode: str = "suggest", his
             if days_new and failures_new >= STILL_FAILING:
                 per_call = basis == "failures_per_call" and calls_new >= 5
                 now_rate = failures_new / calls_new if per_call else failures_new / days_new
-                if not before or basis not in ("failures_per_call", "failures_per_day") or now_rate >= 0.9 * before:
+                if before <= 0 or basis not in ("failures_per_call", "failures_per_day"):
+                    verdict, after = "inconclusive", now_rate
+                    basis = "failures_per_call" if per_call else "failures_per_day"
+                elif now_rate >= 0.9 * before:
                     verdict, after = "ineffective", now_rate
                     basis = "failures_per_call" if per_call else "failures_per_day"
         else:
@@ -935,9 +987,10 @@ def evaluate(conn: sqlite3.Connection, *, now: float, mode: str = "suggest", his
         kept = verdict == "ineffective" and conn.execute(
             "SELECT 1 FROM lesson_keep WHERE lesson_id=? AND activated=?", (row["id"], row["activated"])).fetchone()
         retire = verdict == "ineffective" and days_active >= RETIRE_AFTER_DAYS and mode == "auto" and not kept
-        if verdict or row["verdict"] in VERDICTS:
-            # Only while it is still active: an operator who retired it since this pass read it has the last word. A
-            # verdict the evidence no longer supports (an earlier rule's, see MIN_EXPECTED_FAILURES) is taken back.
+        if not legacy or verdict or row["verdict"] in VERDICTS:
+            # Always persist provisional `rate_before`, `rate_after`, `evaluated`, and `lesson_measure.basis` while
+            # active (even when `verdict` is still None awaiting MIN_EXPECTED_FAILURES), so `evolution_index` and the
+            # UI/CLI show live measurement progress without bumping `updated` unless the verdict or status changed.
             cursor = conn.execute("""UPDATE lesson SET verdict=?, rate_before=?, rate_after=?, evaluated=?, status=?, updated=?
                 WHERE id=? AND status='active'""", (verdict, before, after, now, "retired" if retire else "active",
                                                     now if retire or verdict != row["verdict"] else row["updated"], row["id"]))
@@ -970,18 +1023,35 @@ def basis_of(conn: sqlite3.Connection, lesson_id: int) -> str:
 
 
 def listing(conn: sqlite3.Connection, *, lang: str = "en", status: str | None = None) -> list[dict]:
-    rows = conn.execute("""SELECT l.*, COALESCE(f.total, 0) AS evidence, COALESCE(f.sessions, 0) AS sessions
+    rows = conn.execute("""SELECT l.*, COALESCE(f.total, 0) AS evidence, COALESCE(f.sessions, 0) AS sessions,
+          COALESCE(m.basis, '') AS basis
         FROM lesson l
-        LEFT JOIN failure f ON f.signature=l.signature WHERE (? IS NULL OR l.status=?)
+        LEFT JOIN failure f ON f.signature=l.signature
+        LEFT JOIN lesson_measure m ON m.lesson_id=l.id AND m.activated=l.activated
+        WHERE (? IS NULL OR l.status=?)
         ORDER BY CASE l.status WHEN 'active' THEN 0 WHEN 'candidate' THEN 1 WHEN 'quarantined' THEN 2 ELSE 3 END,
           evidence DESC, l.id""", (status, status)).fetchall()
     owner = _owner_by_key(conn)   # what derive and promote decide on: failures that read the same count together
-    return [{"id": row["id"], "status": row["status"], "origin": row["origin"], "tool": row["tool"], "class": row["klass"],
-             "lesson": render(row, lang), "failures_seen": row["evidence"], "sessions": row["sessions"],
-             "failures_in_owner_turns": owner.get(_text_key(row["tool"], row["klass"], row["hint"]), 0),
-             "shown_in_sessions": row["shown"], "hints_given": row["hints"], "verdict": row["verdict"],
-             "rate_before": row["rate_before"], "rate_after": row["rate_after"], "activated": row["activated"]}
-            for row in rows]
+    totals = _total_by_key(conn)
+    out = []
+    for row in rows:
+        key = _text_key(row["tool"], row["klass"], row["hint"])
+        owner_count = owner.get(key, 0)
+        key_total, key_sessions = totals.get(key, (0, 0))
+        seen_total = max(int(row["evidence"] or 0), key_total, owner_count) if row["origin"] == "derived" else max(
+            int(row["evidence"] or 0), owner_count if row["signature"] else 0
+        )
+        seen_sessions = max(int(row["sessions"] or 0), key_sessions) if row["origin"] == "derived" else int(row["sessions"] or 0)
+        basis = row["basis"] if row["basis"] in ("failures_per_call", "failures_per_day") else ""
+        out.append({
+            "id": row["id"], "status": row["status"], "origin": row["origin"], "tool": row["tool"],
+            "class": row["klass"], "lesson": render(row, lang), "failures_seen": seen_total,
+            "sessions": seen_sessions, "failures_in_owner_turns": owner_count if (row["origin"] == "derived" or row["signature"]) else 0,
+            "shown_in_sessions": row["shown"], "hints_given": row["hints"], "verdict": row["verdict"],
+            "basis": basis, "rate_before": row["rate_before"], "rate_after": row["rate_after"],
+            "activated": row["activated"],
+        })
+    return out
 
 
 def search(conn: sqlite3.Connection, *, tool: str | None = None, lang: str = "en", limit: int = 5) -> list[dict]:

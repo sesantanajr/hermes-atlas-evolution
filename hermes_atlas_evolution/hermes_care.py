@@ -201,8 +201,21 @@ def _lock_held(path: Path, *, table: str | None = None) -> bool | None:
         if found == wanted:
             return True
         if found[2] == info.st_ino:
-            # the same inode on a device that does not match st_dev: btrfs subvolumes and overlayfs report another
-            # device in /proc/locks than stat() does, so this may be our file held: it cannot be told
+            # OverlayFS, Docker containers, and Btrfs subvolumes often report a backing device in /proc/locks that
+            # differs from stat().st_dev. During live checks (`table is None`), verify whether the lock-holding PID
+            # actually holds an open fd to our exact `(st_dev, st_ino)` file; if unreadable or synthetic, stay `None`.
+            if table is None and parts[4].isdigit():
+                try:
+                    with os.scandir(f"/proc/{parts[4]}/fd") as fd_entries:
+                        for fd_entry in fd_entries:
+                            try:
+                                fd_info = os.stat(fd_entry.path)
+                            except OSError:
+                                continue
+                            if fd_info.st_ino == info.st_ino and fd_info.st_dev == info.st_dev:
+                                return True
+                except OSError:
+                    pass
             other_device = True
     return None if other_device else False
 
@@ -430,6 +443,22 @@ QUICK_CHECK_SECONDS = 5.0
 QUICK_CHECK_STEPS = 100
 
 
+def open_hermes_db_ro(path: Path, *, timeout: float = 1.0) -> sqlite3.Connection:
+    """Open a Hermes SQLite database read-only, preferring Hermes 1.0's `sqlite_safe_read.connect_tracked` when loaded
+    in-process (Rule HX015 WAL lock safety) and falling back to cross-platform `Path.resolve().as_uri() + '?mode=ro'`."""
+    import sys
+
+    safe_mod = sys.modules.get("hermes_cli.sqlite_safe_read")
+    connect_tracked = getattr(safe_mod, "connect_tracked", None) if safe_mod is not None else None
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    if callable(connect_tracked):
+        try:
+            return connect_tracked(uri, uri=True, timeout=timeout)
+        except TypeError:
+            pass
+    return sqlite3.connect(uri, uri=True, timeout=timeout)
+
+
 def database(home: Path, *, quick: bool, budget: float = QUICK_CHECK_SECONDS) -> dict:
     """The session database: present, its write-ahead log's size, journal mode and, when `quick`, PRAGMA
     quick_check for at most `budget` seconds (None: not finished in time). Below a second left, no quick check is
@@ -443,16 +472,16 @@ def database(home: Path, *, quick: bool, budget: float = QUICK_CHECK_SECONDS) ->
     except OSError:
         report["wal"] = 0
     try:
-        from urllib.parse import quote
-
-        conn = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=2)
+        conn = open_hermes_db_ro(path, timeout=2.0)
         try:
             report["journal"] = conn.execute("PRAGMA journal_mode").fetchone()[0]
-            if quick and budget >= 1:   # read-only and bounded: a large database is checked for `budget` at most
-                limit = time.monotonic() + min(budget, QUICK_CHECK_SECONDS)
+            if quick and budget >= 1:   # read-only and bounded: a non-WAL DB holds a shared lock, so cap to 1 s there
+                cap = QUICK_CHECK_SECONDS if report["journal"] == "wal" else 1.0
+                limit = time.monotonic() + min(budget, cap)
+                pages = 3 if report["journal"] == "wal" else 1
                 conn.set_progress_handler(lambda: 1 if time.monotonic() > limit else 0, QUICK_CHECK_STEPS)
                 try:
-                    report["quick_check"] = conn.execute("PRAGMA quick_check(3)").fetchone()[0]
+                    report["quick_check"] = conn.execute(f"PRAGMA quick_check({pages})").fetchone()[0]
                 except sqlite3.OperationalError as error:
                     if "interrupt" not in str(error).lower():
                         raise

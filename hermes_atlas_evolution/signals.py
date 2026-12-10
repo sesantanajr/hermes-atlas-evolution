@@ -23,8 +23,8 @@ SURFACES = ("local", "gateway", "cron", "subagent")
 _LOCAL_PLATFORMS = frozenset({"cli", "tui", "desktop", "gui", "acp", "local", "oneshot"})
 # Work nobody reads as it runs: scheduled jobs, kanban workers, the Curator's background fork. Counted as "cron".
 _AUTOMATED_SOURCES = frozenset({"cron", "kanban", "curator", "batch"})
-# Hermes' synthetic user turns: /goal continuations. Never a person correcting or thanking anyone.
-_SYNTHETIC = re.compile(r"\s*\[Continuing toward your standing goal")
+# Hermes' synthetic user turns: /goal continuations and auto-resumed runs. Never a person correcting or thanking anyone.
+_SYNTHETIC = re.compile(r"\s*(?:\[Continuing toward your standing goal|Your run was stopped by )")
 LATENCY_BUCKETS = ((15_000, "b15"), (30_000, "b30"), (60_000, "b60"), (120_000, "b120"), (300_000, "b300"))
 DEFAULT_SLOW_TURN_MS = 60_000
 _RESULT_LIMIT = 262_144
@@ -170,22 +170,27 @@ def _parts(error_message, result) -> tuple[str, str, int | None, bool]:
     errors, output, exit_code, command = [], "", None, False
     if isinstance(error_message, str):
         errors.append(error_message[:2000])
-    if isinstance(result, str) and len(result) <= _RESULT_LIMIT and result.lstrip()[:1] == "{":
+    data = None
+    if isinstance(result, dict):
+        data = result
+    elif isinstance(result, str) and len(result) <= _RESULT_LIMIT and result.lstrip()[:1] == "{":
         try:
-            data = json.loads(result)
+            parsed = json.loads(result)
+            if isinstance(parsed, dict):
+                data = parsed
         except (ValueError, RecursionError):   # nested thousands deep: still a result, never a hook crash
             data = None
-        if isinstance(data, dict):
-            for key in ("error", "hint", "approval", "message"):
-                value = data.get(key)
-                if isinstance(value, str):
-                    errors.append(value[:2000])
-            value = data.get("output")
+    if data is not None:
+        for key in ("error", "hint", "approval", "message"):
+            value = data.get(key)
             if isinstance(value, str):
-                output, command = value[-1500:], True
-            code = data.get("exit_code")
-            if type(code) is int and -255 <= code <= 255:
-                exit_code = code
+                errors.append(value[:2000])
+        value = data.get("output")
+        if isinstance(value, str):
+            output, command = value[-1500:], True
+        code = data.get("exit_code")
+        if type(code) is int and -255 <= code <= 255:
+            exit_code = code
     elif isinstance(result, str):
         output = result[:1500]
     return "\n".join(errors), output, exit_code, command
@@ -326,7 +331,14 @@ def classify(tool_name, status, error_message=None, result=None, args=None) -> d
         if status == "blocked":
             klass = "blocked_by_policy"
         elif exit_code not in (None, 0):
-            klass, hint = "command_failed", f"exit_{exit_code}" if exit_code > 0 else "exit_signal"
+            prog = command_program(args)
+            if status == "error" and exit_code == 1 and prog in _BENIGN_EXIT_1_PROGS and not errors.strip():
+                return None   # standard "no match / differences found" exit status, not a tool error
+            if exit_code > 0:
+                scoped = f"{prog}_exit_{exit_code}" if prog and 2 <= len(prog) <= 24 else f"exit_{exit_code}"
+                klass, hint = "command_failed", scoped[:48]
+            else:
+                klass, hint = "command_failed", "exit_signal"
         else:
             klass = "other"
     signature = hashlib.sha256("\0".join((tool, klass, hint)).encode()).hexdigest()[:20]
@@ -415,6 +427,7 @@ def record_tool(home: Path, payload: dict, *, now: float | None = None, failure:
 
 _SHELL_TRIVIA = frozenset({"cd", "export", "set", "unset", "source", ".", "echo", "printf", "true", "false", "test",
                            "sleep", "pwd", "exit", "local", "read"})
+_BENIGN_EXIT_1_PROGS = frozenset({"grep", "egrep", "fgrep", "rg", "diff", "cmp"})
 # A script's own name can say whose it is (a client, a project): only programs called by name from the PATH, or
 # from a system folder, count.
 _SCRIPT = re.compile(r"\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php|ps1|bat|cmd|exe)\Z", re.I)
@@ -563,6 +576,8 @@ class _Turn:
     errors: int = 0
     seen: set[bytes] = field(default_factory=set)   # 8-byte digests of tool call ids, at most MAX_SEEN_CALLS
     skills: set[str] = field(default_factory=set)
+    failed_tools: dict[str, str] = field(default_factory=dict)       # tool -> latest failing signature in this turn
+    recoveries: list[tuple[str, str, str]] = field(default_factory=list)   # [(signature, tool, program)]
 
 
 def _key(identifier) -> bytes | None:
@@ -639,13 +654,21 @@ class TurnTracker:
             return ()
         return entry[1]
 
-    def tool(self, payload: dict) -> None:
-        if payload.get("status") not in ("ok", "error", "blocked", "timeout"):
+    def tool(self, payload: dict, *, failure: dict | None = None) -> None:
+        status = payload.get("status")
+        if status not in ("ok", "error", "blocked", "timeout"):
             return
         key = _key(payload.get("turn_id"))
         identifier = payload.get("tool_call_id")
         call = hashlib.blake2b(identifier.encode("utf-8", "replace"), digest_size=8).digest() \
             if isinstance(identifier, str) and 0 < len(identifier) <= 400 else None
+        if status != "ok" and failure is None and (
+            payload.get("result") is not None or payload.get("error_message") is not None
+        ):
+            failure = classify(payload.get("tool_name"), status, payload.get("error_message"),
+                               payload.get("result"), payload.get("args"))
+        resolved_tool = (failure["tool"] if failure else effective_tool(payload.get("tool_name"), payload.get("args")))
+        prog = command_program(payload.get("args")) if status == "ok" else ""
         with self._lock:
             turn = self._turns.get(key) if key else None
             if turn is None or turn.calls >= 4096 or call and call in turn.seen:
@@ -653,7 +676,15 @@ class TurnTracker:
             if call and len(turn.seen) < MAX_SEEN_CALLS:   # past the cap, calls are still counted, not deduplicated
                 turn.seen.add(call)
             turn.calls += 1
-            turn.errors += int(payload.get("status") in ("error", "timeout"))
+            turn.errors += int(status in ("error", "timeout") and (failure is not None or (
+                payload.get("result") is None and payload.get("error_message") is None
+            )))
+            if failure and failure.get("signature") and resolved_tool != "unknown" and len(turn.failed_tools) < 32:
+                turn.failed_tools[resolved_tool] = failure["signature"]
+            elif status == "ok" and resolved_tool in turn.failed_tools:
+                prev_sig = turn.failed_tools.pop(resolved_tool)
+                if len(turn.recoveries) < 16:
+                    turn.recoveries.append((prev_sig, resolved_tool, prog[:40] if prog else ""))
 
     def finish(self, payload: dict, *, clock: float | None = None, now: float | None = None) -> bool:
         key = _key(payload.get("turn_id"))
@@ -678,11 +709,13 @@ class TurnTracker:
         bucket = next((name for limit, name in LATENCY_BUCKETS if duration <= limit), "b_more")
         buckets = [int(bucket == name) for name in ("b15", "b30", "b60", "b120", "b300", "b_more")]
         stamp = time.time() if now is None else now
-        row = (utc_day(stamp), turn.surface, int(completed), int(failed), int(interrupted),
+        today = utc_day(stamp)
+        row = (today, turn.surface, int(completed), int(failed), int(interrupted),
                int(duration >= self.slow_ms), int(turn.calls > 0), turn.errors, duration, duration, *buckets)
 
-        skill_rows = [(utc_day(stamp), skill, int(failed), int(interrupted), int(duration >= self.slow_ms),
+        skill_rows = [(today, skill, int(failed), int(interrupted), int(duration >= self.slow_ms),
                        int(turn.errors > 0), duration) for skill in sorted(turn.skills)] if turn.surface in ("local", "gateway") else []
+        recovery_rows = [(today, sig, tool_name, prog) for sig, tool_name, prog in turn.recoveries]
 
         def write(conn):
             conn.executemany("""INSERT INTO skill_outcome_daily VALUES (?, ?, 1, ?, ?, ?, ?, 0, ?)
@@ -690,6 +723,9 @@ class TurnTracker:
                   interrupted=interrupted+excluded.interrupted, slow=slow+excluded.slow,
                   tool_error_turns=tool_error_turns+excluded.tool_error_turns,
                   duration_ms=duration_ms+excluded.duration_ms""", skill_rows)
+            if recovery_rows:
+                conn.executemany("""INSERT INTO recovery_daily VALUES (?, ?, ?, ?, 1)
+                    ON CONFLICT(day, signature, program) DO UPDATE SET count=count+1""", recovery_rows)
             conn.execute("""INSERT INTO turn_daily VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT DO UPDATE SET turns=turns+1, completed=completed+excluded.completed,
                   failed=failed+excluded.failed, interrupted=interrupted+excluded.interrupted,
@@ -701,6 +737,15 @@ class TurnTracker:
 
         record(self.home, write, now=stamp)
         return True
+
+
+def recovery_summary(conn, signature: str) -> dict:
+    """Total intra-turn recoveries recorded for `signature` and the most frequent succeeding program, if any."""
+    rows = conn.execute("""SELECT program, SUM(count) AS total FROM recovery_daily
+        WHERE signature=? GROUP BY program ORDER BY total DESC, program""", (signature,)).fetchall()
+    total = sum(int(row["total"]) for row in rows)
+    top_prog = next((str(row["program"]) for row in rows if row["program"]), "")
+    return {"recoveries": total, "program": top_prog}
 
 
 class FeedbackSensor:
@@ -715,7 +760,8 @@ class FeedbackSensor:
                                 if isinstance(item, str) and item or type(item) is int)
         self.platforms = frozenset(item for item in owner_platforms if isinstance(item, str) and item)
         self.reask_seconds = reask_seconds
-        self._last: OrderedDict[bytes, tuple[float, frozenset]] = OrderedDict()
+        self._last: OrderedDict[bytes, tuple[float, frozenset, bytes]] = OrderedDict()
+        self._automated: OrderedDict[bytes, float] = OrderedDict()   # cron/routine sessions later continued in Inbox
         self._lock = threading.Lock()
 
     def forget_sessions(self, session_ids) -> None:
@@ -724,6 +770,7 @@ class FeedbackSensor:
         with self._lock:
             for key in keys:
                 self._last.pop(key, None)
+                self._automated.pop(key, None)
 
     def _from_owner(self, payload: dict) -> bool:
         """A message the owner wrote: on their own surfaces, or in a chat from a listed sender. Automations,
@@ -736,20 +783,35 @@ class FeedbackSensor:
                                                    owner_platforms=self.platforms)
 
     def observe(self, payload: dict, *, clock: float | None = None, now: float | None = None) -> list[str]:
+        session = _key(payload.get("session_id"))
+        clock = time.monotonic() if clock is None else clock
+        if session is not None and turn_surface(payload) == "cron":
+            with self._lock:
+                self._automated[session] = clock
+                self._automated.move_to_end(session)
+                while len(self._automated) > 256:
+                    self._automated.popitem(last=False)
+            return []
         message = payload.get("user_message")
+        if isinstance(message, list):   # multimodal OpenAI/Anthropic content blocks
+            parts = [block["text"] for block in message
+                     if isinstance(block, dict) and block.get("type") in ("text", "input_text")
+                     and isinstance(block.get("text"), str) and block["text"].strip()]
+            message = "\n".join(parts) if parts else None
         if isinstance(message, str):
             message = message[:4000]   # a pasted log or file: only its start can read as feedback
-        session = _key(payload.get("session_id"))
         if not isinstance(message, str) or not message.strip() or session is None or not self._from_owner(payload):
             return []
         if _SYNTHETIC.match(message):
-            return []   # Hermes continuing a /goal: nobody wrote it
-        clock = time.monotonic() if clock is None else clock
+            return []   # Hermes continuing a /goal or auto-resumed run: nobody wrote it
         head = message.strip()[:240]
         words = frozenset(hashlib.blake2b(word.lower().encode(), digest_size=6).digest()
                           for word in _WORD.findall(message[:2000]))
         same = hashlib.blake2b(" ".join(message.split()).lower().encode("utf-8", "replace"), digest_size=8).digest()
-        first = payload.get("is_first_turn") is True   # a new session has no earlier turn to correct or thank for
+        with self._lock:
+            from_inbox = self._automated.pop(session, None) is not None and session not in self._last
+        # A new session (or the owner's first interactive turn continuing a cron Inbox item) has no prior human turn
+        first = payload.get("is_first_turn") is True or from_inbox
         kinds = []
         if first:
             pass
@@ -838,10 +900,10 @@ def tool_summary(conn, *, now: float, days: int, limit: int = 15) -> dict:
                          "mean_ms": row["duration_ms"] // row["calls"]} for row in rows[:limit]]}
 
 
-# Tools whose time is not latency: they wait for a person (clarify, the Desktop onboarding and tour, a code
-# typed into the browser vault) or run a whole subagent (delegate_task).
+# Tools whose time is not latency: they wait for a person (clarify, manage_connections OAuth/MCP setup, the Desktop
+# onboarding and tour, a code typed into the browser vault) or run a whole subagent (delegate_task).
 NOT_LATENCY = frozenset({"clarify", "delegate_task", "ask_user", "request_user_input", "setup_beat", "gui_tour",
-                         "browser_vault"})
+                         "browser_vault", "manage_connections"})
 
 
 def slow_calls(conn, *, now: float, days: int, min_calls: int, min_mean_s: float, limit: int = 5) -> list[dict]:

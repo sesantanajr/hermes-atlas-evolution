@@ -138,6 +138,40 @@ def _entries(home: Path, runtime_config) -> tuple[dict, list[dict]]:
     return files, entries
 
 
+_ENTITY_NOUNS = frozenset({
+    "service", "worker", "step", "item", "part", "phase", "node", "rule", "option", "profile",
+    "task", "job", "stage", "etapa", "passo", "parte", "regra", "perfil", "tarefa",
+})
+_TOKEN_SEQ = re.compile(r"[A-Za-zÀ-ÿ0-9_.-]+")
+
+
+def _is_single_value_conflict(text_a: str, text_b: str, a_plain: set[str], b_plain: set[str]) -> float:
+    """Return plain-word Jaccard (>= 0.80) when two entries state the same fact about the same subject with
+    exactly one differing numeric value (port, version, timeout, limit), or 0.0 when they describe distinct
+    numbered entities (e.g. Service 1 on port 8001 vs Service 2 on port 8002)."""
+    if len(a_plain) < 5 or len(b_plain) < 5:
+        return 0.0
+    overlap = len(a_plain & b_plain) / len(a_plain | b_plain)
+    if overlap < 0.80:
+        return 0.0
+    toks_a = [t.lower().strip(".,;:()") for t in _TOKEN_SEQ.findall(text_a)]
+    toks_b = [t.lower().strip(".,;:()") for t in _TOKEN_SEQ.findall(text_b)]
+    nums_a = [(idx, tok) for idx, tok in enumerate(toks_a) if any(ch.isdigit() for ch in tok)]
+    nums_b = [(idx, tok) for idx, tok in enumerate(toks_b) if any(ch.isdigit() for ch in tok)]
+    if not nums_a or len(nums_a) != len(nums_b) or len(nums_a) > 4:
+        return 0.0
+    diffs = [(pos_a, tok_a, pos_b, tok_b)
+             for (pos_a, tok_a), (pos_b, tok_b) in zip(nums_a, nums_b) if tok_a != tok_b]
+    if len(diffs) != 1:
+        return 0.0
+    pos_a, _tok_a, pos_b, _tok_b = diffs[0]
+    prev_a = toks_a[pos_a - 1] if pos_a > 0 else ""
+    prev_b = toks_b[pos_b - 1] if pos_b > 0 else ""
+    if prev_a in _ENTITY_NOUNS or prev_b in _ENTITY_NOUNS:
+        return 0.0
+    return overlap
+
+
 def review(home: Path, runtime_config=None) -> dict:
     """Each memory file's use of its limit, and what repeats, with the entries' text (for the owner's own terminal
     or logged-in panel: memory is the owner's). Each issue names the copy to take out and the one to keep."""
@@ -167,8 +201,19 @@ def review(home: Path, runtime_config=None) -> dict:
             continue
         for j in range(i + 1, len(pool)):
             b = words[j]
-            if not b or (a_numbers - b) or (numbers[j] - a):
-                continue   # they differ in a number (a port, a version, an id): two facts, not one said twice
+            if not b:
+                continue
+            only_a_num, only_b_num = a_numbers - b, numbers[j] - a
+            if only_a_num or only_b_num:
+                if only_a_num and only_b_num:
+                    overlap = _is_single_value_conflict(
+                        first["text"], pool[j]["text"], a - a_numbers, b - numbers[j]
+                    )
+                    if overlap:
+                        conflict = _issue(first, pool[j], "conflict", round(overlap, 2), files)
+                        conflict["tokens_per_turn"] = 0
+                        issues.append(conflict)
+                continue
             shared = len(a & b)
             if not shared:
                 continue
@@ -177,7 +222,7 @@ def review(home: Path, runtime_config=None) -> dict:
                 issues.append(_issue(first, pool[j], "similar", round(jaccard, 2), files))
             elif contained >= CONTAINED and min(len(a), len(b)) >= 4:
                 issues.append(_issue(first, pool[j], "contained", round(contained, 2), files))
-    issues.sort(key=lambda item: ({"exact": 0, "contained": 1, "similar": 2}[item["kind"]], -item["score"]))
+    issues.sort(key=lambda item: ({"exact": 0, "conflict": 1, "contained": 2, "similar": 3}[item["kind"]], -item["score"]))
     total = len(issues)
     issues = issues[:MAX_ISSUES]
     return {"files": files, "issues": issues, "issues_total": total, "config_known": config_known(runtime_config),
@@ -339,6 +384,22 @@ def backup_exists(home: Path, backup) -> bool:
     return read_bytes(Path(home) / "evolution" / "memory-backups" / backup, MAX_BYTES) is not None
 
 
+def _unsafe_memory_entry(text: str) -> bool:
+    """When running inside Hermes, consult Hermes' native memory threat scanner so prompt-injection text cannot return via undo."""
+    import sys
+
+    module = sys.modules.get("tools.memory_tool")
+    scanner = getattr(module, "_scan_memory_content", None) if module is not None else None
+    if callable(scanner):
+        try:
+            verdict = scanner(text)
+            if isinstance(verdict, str) and verdict.strip():
+                return True
+        except Exception:
+            return False
+    return False
+
+
 def restore(home: Path, name: str, mark: str, backup: str, *, position=None, copies=None, runtime_config=None) -> dict:
     """Put an entry back from the copy kept when it was removed, while the file still holds it as the removal left it
     (`copies` - 1 times: an exact repeat keeps its other copy) and it still fits the limit."""
@@ -350,6 +411,8 @@ def restore(home: Path, name: str, mark: str, backup: str, *, position=None, cop
     text = next((entry for entry in parse(saved or "") if fingerprint(entry) == mark), None)
     if text is None:
         return {"restored": False, "reason": "no_copy"}
+    if _unsafe_memory_entry(text):
+        return {"restored": False, "reason": "unsafe_content"}
     with _locked(path):
         raw = _read(path) if os.path.lexists(path) else ""   # a link or a pipe there is never written over
         if raw is None:

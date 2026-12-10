@@ -1,7 +1,7 @@
 {
- "_about": "Every situation Atlas Evolution recognises across the profiles of a Hermes, and what it does. level: auto = done by itself in Mode auto (always recorded with its undo); safe = also in Mode assist; propose = applied on one key, with its undo; manual = the command is shown, because its undo is not certain; advice = worth knowing, nothing to run.",
+ "_about": "Every situation Atlas Evolution recognises across the profiles of a Hermes, and what it does. level: auto = done by itself in Mode auto (always recorded with its undo); safe = also in Mode assist; assist = one key with undo into the plugin's trash; propose = applied on one key, with its undo; manual = the command is shown, because its undo is not certain; owner = requires your explicit judgement; advice = worth knowing, nothing to run.",
  "playbook": {
-  "_version": "0.14.2",
+  "_version": "0.14.3",
   "plugin_removed": {
    "level": "manual",
    "risk": "high",

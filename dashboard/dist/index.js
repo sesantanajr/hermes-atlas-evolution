@@ -48,11 +48,15 @@
               digest: "Digest", status: "Status" },
       mode: { auto: "Lessons: automatic", suggest: "Lessons: on approval", off: "Lessons: off" },
       lessonModes: { auto: "automatic", suggest: "on approval", off: "off" },
-      guardOn: "Runtime guard on", guardOff: "Runtime guard off", reflectorOn: "reflector on", reflectorOff: "reflector off",
+      guardOn: "Runtime guard on", guardOff: "Runtime guard off", guardHost: "Runtime guard off (plugin host)",
+      reflectorOn: "reflector on", reflectorOff: "reflector off",
       kpi: { active: "Active lessons", waiting: "Waiting for you", calls: "Tool calls", errors: "errors", turns: "Turns",
              failed: "failed", vetoed: "Runtime guard vetoes (7 d)", lastPass: "Last learning pass", passFailed: "failed: see Status",
              proposals: "Open proposals", flag: "needs attention", index: "Evolution index", week: "in 7 days",
              indexWait: "needs a few days of use" },
+      indexPartsTitle: "Evolution index breakdown (7 days)",
+      indexParts: { tools: "Tool reliability", turns: "Smooth turns", you: "Low corrections", lessons: "Lesson impact", health: "Runtime health" },
+      effectBasis: { call: "/call", day: "/day", measuring: "measuring" },
       never: "never", none: "—",
       readOnly: "Read-only: this dashboard has no login, so any program on this machine, the agent included, could act here as you. Turn on the dashboard login (a public dashboard.public_url turns it on) to decide from this panel.",
       readOnlyShared: "Read-only: this session was opened with the dashboard's shared session token (HERMES_DASHBOARD_SESSION_TOKEN), not with a login.",
@@ -87,6 +91,7 @@
                  nothing_to_undo: "There is nothing to undo.",
                  no_room: "There is no room to put it back; nothing changed.",
                  no_copy: "The saved copy is gone, so it cannot be put back.",
+                 unsafe_content: "Hermes blocked restoring this entry (prompt-injection check).",
                  unknown_current: "The current value could not be read, so nothing changed.",
                  one_by_one: "decided one by one: open it below",
                  not_open: "It changed meanwhile: look at it again.",
@@ -198,11 +203,15 @@
               digest: "Resumo", status: "Situação" },
       mode: { auto: "Lições: automáticas", suggest: "Lições: com aprovação", off: "Lições: desligadas" },
       lessonModes: { auto: "automáticas", suggest: "com aprovação", off: "desligadas" },
-      guardOn: "Proteção do Hermes ligada", guardOff: "Proteção do Hermes desligada", reflectorOn: "refletor ligado", reflectorOff: "refletor desligado",
+      guardOn: "Proteção do Hermes ligada", guardOff: "Proteção do Hermes desligada", guardHost: "Proteção desligada (host de plugins)",
+      reflectorOn: "refletor ligado", reflectorOff: "refletor desligado",
       kpi: { active: "Lições ativas", waiting: "Esperando você", calls: "Chamadas de ferramentas", errors: "erros", turns: "Turnos",
              failed: "falharam", vetoed: "Vetos da Proteção do Hermes (7 d)", lastPass: "Última rodada", passFailed: "falhou: veja a Situação",
              proposals: "Propostas abertas", flag: "pede atenção", index: "Índice de evolução", week: "em 7 dias",
              indexWait: "precisa de alguns dias de uso" },
+      indexPartsTitle: "Composição do Índice de Evolução (7 dias)",
+      indexParts: { tools: "Ferramentas sem erro", turns: "Turnos fluidos", you: "Sem retrabalho", lessons: "Impacto das lições", health: "Saúde do ambiente" },
+      effectBasis: { call: "/chamada", day: "/dia", measuring: "medindo" },
       never: "nunca", none: "—",
       readOnly: "Só leitura: este dashboard não pede login, então qualquer programa desta máquina, inclusive o agente, poderia agir aqui como você. Ative o login do dashboard (um dashboard.public_url público o liga) para decidir por este painel.",
       readOnlyShared: "Só leitura: esta sessão foi aberta com o token de sessão compartilhado do dashboard (HERMES_DASHBOARD_SESSION_TOKEN), não com um login.",
@@ -237,6 +246,7 @@
                  nothing_to_undo: "Não há nada para desfazer.",
                  no_room: "Não há espaço para pôr de volta; nada mudou.",
                  no_copy: "A cópia guardada não existe mais, então não dá para pôr de volta.",
+                 unsafe_content: "O Hermes bloqueou restaurar esta entrada (checagem contra injeção de instruções).",
                  unknown_current: "Não deu para ler o valor atual, então nada mudou.",
                  one_by_one: "se decide uma a uma: abra abaixo",
                  not_open: "Mudou nesse meio-tempo: veja de novo.",
@@ -369,10 +379,10 @@
   }
 
   // ── a small Markdown renderer for the digest and status the plugin already writes (headings, lists, tables,
-  // bold, emphasis and code). It builds React elements, never HTML strings, so nothing in a lesson can become markup.
+  // blockquotes, bold, emphasis and code). It builds React elements, never HTML strings, so nothing in a lesson can become markup.
   function inline(text, key) {
     const parts = [];
-    const pattern = /(\*\*[^*]+\*\*|`[^`]+`|(?:^|[^\w_])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\w_]))/g;
+    const pattern = /(\*\*(?:`[^`]+`|[^*])+\*\*|`[^`]+`|(?:^|[^\w_])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\w_]))/g;
     let last = 0, match, index = 0;
     while ((match = pattern.exec(text)) !== null) {
       let start = match.index, token = match[0];
@@ -384,7 +394,9 @@
       if (token[0] === "`") {
         parts.push(h("code", { key: key + "c" + index++, className: "hae-code" }, token.slice(1, -1)));
       } else if (token[0] === "*") {
-        parts.push(h("strong", { key: key + "b" + index++, className: "hae-strong" }, token.slice(2, -2)));
+        const inner = token.slice(2, -2);
+        parts.push(h("strong", { key: key + "b" + index++, className: "hae-strong" },
+          inner.indexOf("`") >= 0 ? inline(inner, key + "bi" + index) : inner));
       } else {
         parts.push(h("em", { key: key + "i" + index++ }, token.slice(1, -1)));
       }
@@ -395,7 +407,26 @@
   }
 
   function cells(line) {
-    return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (cell) { return cell.trim(); });
+    const raw = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+    const out = [];
+    let cur = "", inCode = false;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === "\\" && i + 1 < raw.length && raw[i + 1] === "|") {
+        cur += "|";
+        i++;
+      } else if (ch === "`") {
+        inCode = !inCode;
+        cur += ch;
+      } else if (ch === "|" && !inCode) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
   }
 
   // A list; the items indented under an item (the Environment tab's "What was seen" and "What to do") become a
@@ -436,6 +467,15 @@
         out.push(h("h" + Math.min(heading[1].length + 2, 6), { key: key++, className: "hae-md-h" }, inline(heading[2], "h" + key)));
         i++; continue;
       }
+      if (/^\s*>\s?/.test(line)) {
+        const quoted = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          quoted.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        out.push(h("blockquote", { key: key++, className: "hae-quote" }, inline(quoted.join(" "), "q" + key)));
+        continue;
+      }
       if (/^\s*\|/.test(line)) {
         const rows = [];
         while (i < lines.length && /^\s*\|/.test(lines[i])) {
@@ -457,7 +497,7 @@
         continue;
       }
       const paragraph = [];
-      while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,4})\s/.test(lines[i]) && !/^\s*[|*-]/.test(lines[i])) {
+      while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,4})\s/.test(lines[i]) && !/^\s*[|*> -]/.test(lines[i])) {
         paragraph.push(lines[i]);
         i++;
       }
@@ -534,11 +574,23 @@
       props.detail ? h("div", { className: "hae-kpi-detail" }, props.detail) : null);
   }
 
+  function formatRate(value, basis, lang, t) {
+    if (typeof value !== "number" || !isFinite(value)) return "—";
+    if (basis === "failures_per_day") return fmt(value, 2, lang) + (t.effectBasis ? t.effectBasis.day : "/d");
+    return fmt(value * 100, 1, lang) + "%" + (t.effectBasis ? t.effectBasis.call : "");
+  }
+
   function effect(t, row) {
-    if (!row.verdict) return t.none;
+    const hasRates = row.rate_before !== null && row.rate_before !== undefined &&
+                     row.rate_after !== null && row.rate_after !== undefined;
+    if (!row.verdict) {
+      if (!hasRates) return t.none;
+      const prefix = (t.effectBasis && t.effectBasis.measuring) || "…";
+      return prefix + " (" + formatRate(row.rate_before, row.basis, t.lang, t) + " → " + formatRate(row.rate_after, row.basis, t.lang, t) + ")";
+    }
     const label = t.verdict[row.verdict] || row.verdict;
-    if (row.rate_before === null || row.rate_before === undefined) return label;
-    return label + " (" + fmt(row.rate_before, 3, t.lang) + " → " + fmt(row.rate_after, 3, t.lang) + ")";
+    if (!hasRates) return label;
+    return label + " (" + formatRate(row.rate_before, row.basis, t.lang, t) + " → " + formatRate(row.rate_after, row.basis, t.lang, t) + ")";
   }
 
   // A lesson's sentence, or, where the panel cannot show it (no login: the text the owner, the reflector or the
@@ -776,6 +828,9 @@
     };
     const index = state.evolution_index || {};
     const trend = index.trend_7d;
+    const parts = index.parts && typeof index.parts === "object" ? index.parts : null;
+    const partKeys = ["tools", "turns", "you", "lessons", "health"];
+    const hasParts = parts && partKeys.some(function (k) { return typeof parts[k] === "number"; });
     return h("div", { className: "hae-stack" },
       h("div", { className: "hae-kpis" },
         h(Kpi, { t: t, label: t.kpi.index, alert: typeof trend === "number" && trend <= -10,
@@ -792,6 +847,18 @@
         h(Kpi, { t: t, label: t.kpi.lastPass, alert: passFailed,
                  value: passAt ? when(passAt, lang) : t.never,
                  detail: passFailed ? t.kpi.passFailed : null })),
+      hasParts ? h(Section, { title: t.indexPartsTitle },
+        h("div", { className: "hae-parts-grid" }, partKeys.map(function (k) {
+          const val = typeof parts[k] === "number" ? Math.max(0, Math.min(100, Math.round(parts[k]))) : null;
+          const fillTone = val === null ? "" : val >= 80 ? " hae-part-fill-good" : val >= 55 ? " hae-part-fill-warn" : " hae-part-fill-bad";
+          return h("div", { key: k, className: "hae-part" },
+            h("div", { className: "hae-part-head" },
+              h("span", { className: "hae-part-name" }, (t.indexParts && t.indexParts[k]) || k),
+              h("span", { className: "hae-part-score" }, val !== null ? fmt(val, 0, lang) + "/100" : t.none)),
+            h("div", { className: "hae-part-track", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100,
+                       "aria-valuenow": val !== null ? val : 0, "aria-label": (t.indexParts && t.indexParts[k]) || k },
+              h("div", { className: "hae-part-fill" + fillTone, style: { width: (val !== null ? val : 0) + "%" } })));
+        }))) : null,
       data.fleet_alert_md ? h("div", { className: "hae-notice hae-notice-bad", role: "status" },
         h("strong", null, t.fleet.alert), h(Markdown, { text: data.fleet_alert_md })) : null,
       data.insights_md ? h(Section, { title: t.insightsTitle }, h(Markdown, { text: data.insights_md })) : null,
@@ -865,7 +932,11 @@
     const applied = function (result) {
       if (result && result.applied === true) return t.done.applied;
       if (result && Array.isArray(result.applied)) return count(t.done.appliedN, result.applied.length, t.lang);
-      return result && result.reason === "already" ? t.done.already : t.done.changed;
+      if (result && result.reason === "already") return t.done.already;
+      if (result && result.reason && result.reason !== "changed" && result.reason !== "not_open") {
+        return { text: reason(t, result.reason), bad: true };
+      }
+      return t.done.changed;
     };
     const applyAll = function () {   // batches of 10; the plugin applies each batch one change after the other
       const ids = changes.map(function (row) { return row.id; }), bodies = [];
@@ -1186,11 +1257,14 @@
     const fleet = fleetState[0], setFleet = fleetState[1];
     const askState = hooks.useState(null);
     const asking = askState[0], setAsking = askState[1];
+    const seq = useRef(0);
     const read = hooks.useCallback(function () {
+      const currentSeq = ++seq.current;
       setFleet(function (previous) { return { loading: true, data: previous.data }; });
       SDK.fetchJSON("/api/plugins/" + NAME + "/fleet?lang=" + t.lang + scope(data))
-        .then(function (found) { setFleet({ loading: false, data: found }); })
+        .then(function (found) { if (seq.current === currentSeq) setFleet({ loading: false, data: found }); })
         .catch(function (error) {
+          if (seq.current !== currentSeq) return;
           // a dashboard started before the update still serves the earlier API, without this route
           const missing = /^404\b/.test(String(error && error.message || error));
           setFleet({ loading: false, error: missing ? t.fleet.restart : failure(error, t) });
@@ -1239,11 +1313,13 @@
     const stickyState = hooks.useState([]);
     const stickies = stickyState[0], setStickies = stickyState[1];
     const timer = useRef(null);
+    const reqSeq = useRef(0);
     const data = view.data;
     const lang = data && TEXT[data.lang] ? data.lang : hint;
     const t = TEXT[lang];
 
     const load = hooks.useCallback(function () {
+      const currentSeq = ++reqSeq.current;
       setView(function (previous) { return { loading: true, data: previous.data }; });
       SDK.fetchJSON("/api/plugins/" + NAME + "/snapshot?days=" + days + "&lang=" + hint)
         .then(function (data) {
@@ -1254,8 +1330,9 @@
             return mine && mine.profile === data.profile ? Object.assign(mine, { target: data.profile }) : data;
           }).catch(function () { return data; });
         })
-        .then(function (data) { setView({ loading: false, data: data }); })
+        .then(function (data) { if (reqSeq.current === currentSeq) setView({ loading: false, data: data }); })
         .catch(function (error) {
+          if (reqSeq.current !== currentSeq) return;
           setView(function (previous) { return { loading: false, data: previous.data, error: error }; });
         });
     }, [days, hint]);
@@ -1281,6 +1358,8 @@
 
     const actions = useActions({ data: data || {}, lang: lang, t: t, reload: load, notify: notify });
     const state = (data && data.status) || {};
+    const rg = state.runtime_guard || {};
+    const guardHost = rg.state === "host";
     const header = h("div", { className: "hae-header" },
       h("div", null,
         h("h1", { className: "hae-title" }, t.title),
@@ -1289,8 +1368,8 @@
         data ? h(Pill, { tone: data.mode === "off" ? "muted" : "good" }, t.mode[data.mode] || data.mode) : null,
         data && data.automatic ? h(Pill, { tone: data.automatic.mode === "manual" ? "muted" : "good" },
           t.autoLine + ": " + (t.autoNames[data.automatic.mode] || data.automatic.mode)) : null,
-        data ? h(Pill, { tone: (state.runtime_guard || {}).enabled ? "good" : "bad" },
-                 (state.runtime_guard || {}).enabled ? t.guardOn : t.guardOff) : null,
+        data ? h(Pill, { tone: guardHost ? "muted" : (rg.enabled ? "good" : "bad") },
+                 guardHost ? t.guardHost : (rg.enabled ? t.guardOn : t.guardOff)) : null,
         data ? h(Pill, { tone: (state.reflector || {}).enabled ? "neutral" : "muted" },
                  (state.reflector || {}).enabled ? t.reflectorOn : t.reflectorOff) : null,
         h("select", { className: "hae-select", value: days, onChange: function (event) { setDays(Number(event.target.value)); },

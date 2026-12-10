@@ -1,5 +1,5 @@
 name: hermes-atlas-evolution
-version: "0.14.2"
+version: "0.14.3"
 requires_hermes: ">=0.23.1"
 description: >-
   Looks after your whole Hermes Agent, every profile at once, in one view (`hermes evolution fleet`). Every day it

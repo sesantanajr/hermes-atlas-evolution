@@ -24,7 +24,7 @@ hermes gateway restart
 |---|---|
 | Installed from Hermes catalog | Runs `hermes -p <profile> plugins update hermes-atlas-evolution` (moves to catalog's reviewed pin). |
 | Installed from GitHub | Runs `hermes -p <profile> plugins update hermes-atlas-evolution` (fast-forwards git branch). |
-| Pinned with `--ref <sha>` | Aligns to the exact commit SHA of the profile you run `evolution update` from (`plugins install <url> --force --ref <sha>`) when both come from this repository; recognized as current without re-installing once aligned (`0.14.2`). |
+| Pinned with `--ref <sha>` | Aligns to the exact commit SHA of the profile you run `evolution update` from (`plugins install <url> --force --ref <sha>`) when both come from this repository; recognized as current without re-installing once aligned. |
 | Missing (with `--install-missing`) | Installs the exact source/commit running in the current profile. |
 | Symlinked checkout or third-party fork | Left untouched. |
 
@@ -32,17 +32,18 @@ Unattended updates are handled natively by Hermes when you opt in via `hermes -p
 
 ---
 
-## Updating to `0.14.2`
+## Updating to `0.14.3`
 
-Update all profiles and restart `hermes-gateway` and `hermes-dashboard` once. **Zero manual migration required.**
+Update all profiles and restart `hermes-gateway` (and `hermes-dashboard` if run separately) once. **Zero manual database or config migration is required** — additive SQLite tables (`recovery_daily`) and columns are created automatically on load.
 
-- **Zero-conflict runtime & clean scan:** Run `hermes -p default evolution environment scan` (or wait for the next hourly pass) — obsolete false-positive proposals (`plugin_hints_overlap` against success-only plugins, false `plugin_transform_overlap` on regex-vetoed caches, pinned self-drift loops, and catalog overwrites of `+local` patched plugins) close automatically.
-- **Sub-millisecond hook & prompt budgets:** `35 ms` observer timeouts, `250 ms` `mode=ro` prompt reads, and warm-gateway `p50`/`p95` isolation take effect as soon as the gateway restarts.
-- **Dashboard upgrades:** Refresh your browser to get instant filter bars in **Lessons** and **Proposals**, plus the new `overlay_pins` editor in **Settings**.
+- **Clean zero-conflict environment & Hermes 1.0 doctor:** Run `hermes -p default evolution learn` and `hermes -p default evolution environment scan`. Any older false-positive `plugin_transform_overlap` proposals (e.g., `BoolOp` guards on `atlas-token-cache`), tool-key bleeding on `custom_providers`, or stale secondary-profile `os_reboot_required` flags clear automatically.
+- **Sub-millisecond hot path & prompt-cache protection:** `8 ms` optimistic savepoint-free observer batching, off-thread AST transform prewarming, single-connection `mode=ro` `status`/`/snapshot` reads, and deterministic `lesson.id` playbook ordering take effect immediately upon gateway restart.
+- **Causal recoveries & live provisional lesson rates:** Active lessons immediately display explicit `%/call` or `/day` measurement units and live `measuring (...)` progress in **Evolution → Lessons**, alongside the new **5-part Evolution Index breakdown** on **Overview**.
 
-## Earlier Releases (`0.11.0` – `0.14.0`)
+## Earlier Releases (`0.11.0` – `0.14.2`)
 
-- **`0.14.0`:** Added `hermes evolution fleet`, `fleet auto on|off`, `fleet schedule`, gateway memory budget checks, `agent.log` warning explanations, `overlay_pins`, and custom gateway launcher recognition.
+- **`0.14.2`:** Cooperative `transform_tool_result` runtime yield, outcome-aware (`ok` vs `error`) AST analysis, `+local` patched build protection, `drift_plugin_provenance`, staggered weekly crons, and trilingual docs/Wiki.
+- **`0.14.0`:** Unified `hermes evolution fleet`, `fleet auto on|off`, `fleet schedule`, gateway memory budget checks, `agent.log` warning explanations, and `overlay_pins`.
 - **`0.13.0`:** Default `mode` changed from `auto` to `assist` (explicit `mode: auto` settings are kept); removed all self-network lookups; stripped `HERMES_YOLO*` from child processes.
 - **`0.12.0`:** Added `lesson_measure` (measuring lessons from first exposure), `fleet_managed`, global `gateway-repair.json`, and Hermes `0.23.2+` launcher recognition.
-- **`0.11.0`:** Removed deprecated `0.3` `ops` / `tick` / `0.1` note subcommands (legacy `0.1` notes remain safely exportable via `status` instructions). Full history: [CHANGELOG.md](../../CHANGELOG.md).
+- **`0.11.0`:** Removed deprecated `0.3` `ops` / `tick` / `0.1` note subcommands. Full history: [CHANGELOG.md](../../CHANGELOG.md).

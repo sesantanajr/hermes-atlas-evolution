@@ -159,14 +159,16 @@ def refresh(conn: sqlite3.Connection, *, now: float, skills: dict | None = None,
             detail, measured = json.loads(row["detail"]), json.loads(row["metrics"] or "{}")
         except ValueError:
             continue
+        concurrent = int(measured.get("concurrent_changes") or 0)
+        confounded = bool(measured.get("confounded") or concurrent >= 5)
         evidence = {"worse": measured.get("worse"), "concurrent_changes": measured.get("concurrent_changes"),
-                    "metrics": measured.get("metrics"), "final": row["evaluated"] is not None}
+                    "confounded": confounded, "metrics": measured.get("metrics"), "final": row["evaluated"] is not None}
         if row["kind"] == "skill" and isinstance(detail.get("last_entry"), str):
             _upsert(conn, seen, f"skill_rollback:{row['id']}", "skill_rollback", "high", row["subject"], evidence,
                     f"hermes curator rollback {detail['last_entry']}", now)
         elif row["kind"] == "config":
-            _upsert(conn, seen, f"config_review:{row['id']}", "config_review", "high", row["subject"], evidence,
-                    f"hermes config get {row['subject']}", now)
+            _upsert(conn, seen, f"config_review:{row['id']}", "config_review", "low" if confounded else "high",
+                    row["subject"], evidence, f"hermes config get {row['subject']}", now)
     stale = [row["id"] for row in conn.execute("SELECT id, code FROM proposal WHERE status='open'").fetchall()
              if row["code"] not in seen]
     conn.executemany("UPDATE proposal SET status='expired', updated=? WHERE id=?", [(now, item) for item in stale])

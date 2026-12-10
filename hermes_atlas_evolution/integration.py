@@ -86,13 +86,111 @@ def _read_hermes_config(home: Path) -> dict | None:
     try:
         import yaml
     except ImportError:
-        return None
+        from . import yaml_lite as yaml
     try:
         body = (Path(home) / "config.yaml").read_text(encoding="utf-8", errors="replace")[:8_000_000]
         data = yaml.safe_load(body) if body.strip() else {}
     except (OSError, ValueError, RecursionError, yaml.YAMLError):
         return None
     return data if isinstance(data, dict) else None
+
+
+_LINEAGE_KEY = "_hermes_atlas_evolution_lineage"
+
+
+def _process_lineage(home: Path) -> dict:
+    """Process-wide session and subagent lineage shared across profile plugin instances in Hermes' single-process
+    multiplex gateway (where each profile loads its own synthetic `sys.modules` package copy)."""
+    import os
+
+    from .environment import root_of
+
+    table = sys.modules.get(_LINEAGE_KEY)
+    if not isinstance(table, dict):
+        table = {"_guard": threading.Lock(), "roots": {}}
+        sys.modules[_LINEAGE_KEY] = table
+    key = os.path.realpath(root_of(Path(home)))
+    guard = table["_guard"]
+    with guard:
+        roots = table["roots"]
+        bucket = roots.get(key)
+        if bucket is None:
+            bucket = {"lock": threading.Lock(), "sessions": OrderedDict(), "children": OrderedDict()}
+            roots[key] = bucket
+            while len(roots) > 32:
+                roots.pop(next(iter(roots)))
+        return bucket
+
+
+def _state_db_session(home: Path, session_id: str) -> tuple[str, str] | None:
+    """Read `(source, user_id)` for `session_id` from `state.db` (or the root `state.db`) when a subagent auto-resumed
+    after a gateway restart and its parent never ran a turn in this process. Read-only, fail-silent."""
+    import sqlite3
+
+    from .environment import root_of
+
+    candidates = [Path(home) / "state.db"]
+    root_db = root_of(Path(home)) / "state.db"
+    if root_db not in candidates:
+        candidates.append(root_db)
+    for db_path in candidates:
+        if not db_path.is_file():
+            continue
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+            if "id" not in cols or "source" not in cols:
+                continue
+            user_expr = "COALESCE(user_id, '')" if "user_id" in cols else "''"
+            row = conn.execute(f"SELECT COALESCE(source, ''), {user_expr} FROM sessions WHERE id=? LIMIT 1",
+                               (session_id,)).fetchone()
+            if row:
+                return str(row[0] or ""), str(row[1] or "")
+        except Exception:
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return None
+
+
+def _state_db_parent(home: Path, session_id: str) -> str | None:
+    """Read `parent_session_id` for `session_id` from `state.db` (or the root `state.db`) when an auto-resumed
+    subagent's `subagent_start` ran in a previous process. Read-only, fail-silent."""
+    import sqlite3
+
+    from .environment import root_of
+
+    candidates = [Path(home) / "state.db"]
+    root_db = root_of(Path(home)) / "state.db"
+    if root_db not in candidates:
+        candidates.append(root_db)
+    for db_path in candidates:
+        if not db_path.is_file():
+            continue
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+            if "id" not in cols or "parent_session_id" not in cols:
+                continue
+            row = conn.execute("SELECT COALESCE(parent_session_id, '') FROM sessions WHERE id=? LIMIT 1",
+                               (session_id,)).fetchone()
+            if row and row[0]:
+                return str(row[0])
+        except Exception:
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return None
 
 
 def _chat_type() -> str:
@@ -239,7 +337,9 @@ class _Plugin:
         self._settings_lock = threading.Lock()
         # (lang, templates only) -> (monotonic time, text, lesson ids shown): the playbook as last rendered
         self._playbook: dict[tuple, tuple] = {}
+        self._owner_lessons: dict[str, tuple] = {}   # lang -> (monotonic time, text, tuple(chosen), rev_key)
         self._playbook_generation = 0   # bumped by forget_playbook: a render that started before is not cached
+        self._lineage = _process_lineage(home)
         from .selfcost import Meter
 
         self.meter = Meter()   # what each hook costs the turn, measured where it runs (selfcost)
@@ -249,6 +349,7 @@ class _Plugin:
         already under way finishes with what it read, but is not kept: it may hold the lessons as they were."""
         with self.recent_lock:
             self._playbook.clear()
+            self._owner_lessons.clear()
             self._playbook_generation += 1
 
     @property
@@ -271,7 +372,9 @@ class _Plugin:
     def native(self, hook: str):
         def callback(**payload):
             if hook == "subagent_start":
-                self._remember_child(payload.get("child_session_id"), payload.get("parent_session_id"))
+                child = (payload.get("child_session_id") or payload.get("child_subagent_id")
+                         or payload.get("session_id"))
+                self._remember_child(child, payload.get("parent_session_id"))
             elif hook == "post_compaction":   # a compaction mid-turn continues the session under a new id
                 self._renamed(payload.get("old_session_id"), payload.get("session_id"))
                 try:   # how much context it kept: the radar's compaction reading (learning pass, digest)
@@ -285,10 +388,10 @@ class _Plugin:
     def _remember_child(self, child, parent) -> None:
         if isinstance(child, str) and isinstance(parent, str) and 0 < len(child) <= 400 and 0 < len(parent) <= 400:
             with self.recent_lock:
-                self.children[child] = parent
-                self.children.move_to_end(child)
-                while len(self.children) > 2048:
-                    self.children.popitem(last=False)
+                _keep(self.children, child, parent)
+            shared = self._lineage
+            with shared["lock"]:
+                _keep(shared["children"], child, parent, limit=4096)
 
     def _renamed(self, old, new) -> None:
         """Carry what the plugin knows about a session to the id a compaction gave it: who it served, and the
@@ -297,17 +400,19 @@ class _Plugin:
             return
         with self.recent_lock:
             if old in self.sessions and new not in self.sessions:
-                self.sessions[new] = self.sessions[old]
-                while len(self.sessions) > 2048:
-                    self.sessions.popitem(last=False)
+                _keep(self.sessions, new, self.sessions[old])
             if old in self.children and new not in self.children:
-                self.children[new] = self.children[old]
-                while len(self.children) > 2048:
-                    self.children.popitem(last=False)
+                _keep(self.children, new, self.children[old])
             if old in self.strangers:   # the same conversation: someone else still wrote in it
                 _keep(self.strangers, new)
             if old in self._deferred_hints and new not in self._deferred_hints:
                 self._deferred_hints[new] = self._deferred_hints.pop(old)
+        shared = self._lineage
+        with shared["lock"]:
+            if old in shared["sessions"] and new not in shared["sessions"]:
+                _keep(shared["sessions"], new, shared["sessions"][old], limit=4096)
+            if old in shared["children"] and new not in shared["children"]:
+                _keep(shared["children"], new, shared["children"][old], limit=4096)
 
     def session_reset(self, **payload):
         """on_session_reset: /new or /reset ended a session. Its session_id is the new one; the gateway names the one
@@ -343,6 +448,11 @@ class _Plugin:
                     for kept in (self.sessions, self.children, self.counted, self.prompted, self.given, self.strangers,
                                  self._deferred_hints):
                         kept.pop(session, None)
+            shared = self._lineage
+            with shared["lock"]:
+                for session in gone:
+                    shared["sessions"].pop(session, None)
+                    shared["children"].pop(session, None)
             self.turns.forget_sessions(gone)
             sensor = self.sensor
             if sensor is not None:
@@ -357,9 +467,22 @@ class _Plugin:
             pass
         return None
 
-    def parent_of(self, session) -> str | None:
+    def parent_of(self, session, *, resolve_db: bool = False) -> str | None:
+        if not isinstance(session, str) or not session:
+            return None
         with self.recent_lock:
-            return self.children.get(session) if isinstance(session, str) else None
+            found = self.children.get(session)
+        if found is not None:
+            return found
+        shared = self._lineage
+        with shared["lock"]:
+            found = shared["children"].get(session)
+        if found is not None or not resolve_db:
+            return found
+        found = _state_db_parent(self.home, session)
+        if found:
+            self._remember_child(session, found)
+        return found
 
     def pre_tool(self, **payload):
         """Remember a hash of the command the agent wrote (another plugin may rewrite it before it runs), then
@@ -419,21 +542,46 @@ class _Plugin:
     def _remember_owner(self, session, owner: bool, origin: str = "unknown") -> None:
         if isinstance(session, str) and 0 < len(session) <= 400:
             with self.recent_lock:
-                self.sessions[session] = (owner, origin)
-                self.sessions.move_to_end(session)
-                while len(self.sessions) > 2048:
-                    self.sessions.popitem(last=False)
+                _keep(self.sessions, session, (owner, origin))
+            shared = self._lineage
+            with shared["lock"]:
+                _keep(shared["sessions"], session, (owner, origin), limit=4096)
 
-    def served_owner(self, session) -> bool:
-        """Whether the session's latest turn served the owner. Unknown (no turn seen since the plugin loaded)
-        counts as someone else: what depends on it is held back, never given away."""
+    def _lookup_session(self, session, *, resolve_db: bool = False) -> tuple[bool, str] | None:
+        if not isinstance(session, str) or not session or len(session) > 400:
+            return None
         with self.recent_lock:
-            entry = self.sessions.get(session) if isinstance(session, str) else None
+            entry = self.sessions.get(session)
+        if entry is not None:
+            return entry
+        shared = self._lineage
+        with shared["lock"]:
+            entry = shared["sessions"].get(session)
+        if entry is not None:
+            return entry
+        if not resolve_db:
+            return None
+        found = _state_db_session(self.home, session)
+        if found is None:
+            return None
+        from .signals import origin_label, owner_turn, surface_of
+
+        source, user_id = found
+        surface = surface_of(source, source)
+        origin = origin_label({"platform": source})
+        is_owner = owner_turn(surface, user_id or None, self.owners, origin=origin,
+                              owner_platforms=self.owner_platforms)
+        self._remember_owner(session, is_owner, origin)
+        return is_owner, origin
+
+    def served_owner(self, session, *, resolve_db: bool = False) -> bool:
+        """Whether the session's latest turn served the owner. Across multiplex profile routes, consults the
+        process-wide lineage registry (and optionally `state.db` for auto-resumed parent sessions)."""
+        entry = self._lookup_session(session, resolve_db=resolve_db)
         return entry is not None and entry[0] is True
 
     def origin_of(self, session) -> str | None:
-        with self.recent_lock:
-            entry = self.sessions.get(session) if isinstance(session, str) else None
+        entry = self._lookup_session(session)
         return entry[1] if entry is not None else None
 
     def after_tool(self, **payload):
@@ -448,17 +596,21 @@ class _Plugin:
     def _after_tool(self, payload: dict) -> None:
         from .signals import classify, reclassify, record_tool
 
-        try:
-            self.research.tool(payload)
-            self.turns.tool(payload)
-            observe(self.home, "tool", payload)
-        except Exception:
-            self.warn("tool")
+        failure = None
         try:
             failure = classify(payload.get("tool_name"), payload.get("status"), payload.get("error_message"),
                                payload.get("result"), payload.get("args"))
             if self._rewritten(payload) and failure and failure["klass"] != "plugin_fault":
                 failure = reclassify(failure, "rewritten_command")   # the agent did not write what failed
+        except Exception:
+            self.warn("tool_outcome")
+        try:
+            self.research.tool(payload)
+            self.turns.tool(payload, failure=failure)
+            observe(self.home, "tool", payload)
+        except Exception:
+            self.warn("tool")
+        try:
             # An excerpt is kept only when the reflector could use it: on, and lessons not off.
             session = payload.get("session_id")
             record_tool(self.home, payload, failure=failure, owner=self.served_owner(session), origin=self.origin_of(session),
@@ -476,14 +628,15 @@ class _Plugin:
         from .signals import origin_label, owner_turn, record_skill_correction, turn_surface
 
         owner = None
+        surface = "gateway"
         try:
             surface = turn_surface(payload)
             origin = origin_label(payload)
             payload = {**payload, "surface": surface, "origin": origin}
-            parent = payload.get("parent_session_id") or self.parent_of(payload.get("session_id"))
+            parent = payload.get("parent_session_id") or self.parent_of(payload.get("session_id"), resolve_db=surface == "subagent")
             owner = owner_turn(surface, payload.get("sender_id"), self.owners, origin=origin,
                                owner_platforms=self.owner_platforms,
-                               parent_owner=surface == "subagent" and self.served_owner(parent))
+                               parent_owner=surface == "subagent" and self.served_owner(parent, resolve_db=True))
             self._remember_owner(payload.get("session_id"), owner, origin)
             platform, session = payload.get("platform"), payload.get("session_id")
             if surface == "local" and isinstance(platform, str) and isinstance(session, str) and 0 < len(session) <= 400:
@@ -503,7 +656,7 @@ class _Plugin:
                 tracker.start(payload)
             except Exception:
                 pass
-        owner_ctx = self._owner_context(payload.get("session_id"), owner)
+        owner_ctx = self._owner_context(payload.get("session_id"), owner, surface=surface)
         deferred = self._pop_deferred_hints(payload.get("session_id"))
         if owner_ctx and deferred:
             return {"context": f"{owner_ctx['context']}\n\n{deferred}"}
@@ -524,44 +677,51 @@ class _Plugin:
         label = playbook.HINT_LABEL.get(self.lang, playbook.HINT_LABEL["en"])
         return "\n".join(f"[{label}] {sentence}" for sentence in queued[:3])
 
-    def _owner_context(self, session, owner):
+    def _owner_context(self, session, owner, *, surface: str = "gateway"):
         """The lessons a chat's prompt left out, once per chat session, as this turn's context, when its sender
         turned out to be the owner (owner_sender_ids).
 
-        Hermes builds a chat's prompt before its first message says who is writing, so it gets template lessons only.
-        A context returned by pre_llm_call is added to this turn's user message (never the system prompt), stored with
-        it and sent again on every later turn, so once per session is enough, and only in a direct message: a group, a
-        channel or a thread may be one session for every participant (Hermes' thread_sessions_per_user is off by
-        default), and someone who joins later would find the lessons in the history. The chat type is the one Hermes
-        bound to this turn (gateway.session_context); unknown means no. Never in a session someone else wrote in, never
-        where this process did not build the prompt itself (it cannot tell what that prompt had), bounded
-        (lessons.owner_lessons). A turn another plugin vetoes still counts as given: that is not told apart cheaply."""
+        Cached per language alongside `_playbook`, and only marks `session` as `given` after `owner_lessons` succeeds,
+        so a transient busy database never drops the owner's custom lessons for the rest of the session. Background
+        `cron`/`subagent` turns never mark the session in `strangers`, preserving continued Inbox sessions."""
         try:
-            if not isinstance(session, str) or not session:
+            if not isinstance(session, str) or not session or self.evolution["lessons"] == "off":
                 return None
             with self.recent_lock:
                 if session not in self.prompted:
                     return None   # not a chat this process built the prompt of
                 if owner is not True:
-                    _keep(self.strangers, session)   # from now on this chat never gets them
+                    if surface not in ("cron", "subagent"):
+                        _keep(self.strangers, session)   # from now on this chat never gets them
                     return None
                 if not self.prompted[session] or session in self.strangers or session in self.given:
                     return None
+                cached = self._owner_lessons.get(self.lang)
+                generation = self._playbook_generation
             if _chat_type() != "dm":
-                return None
-            with self.recent_lock:
-                if session in self.given:
-                    return None
-                _keep(self.given, session)
-            if self.evolution["lessons"] == "off":
                 return None
             from . import lessons as playbook
             from .experience import record
             from .operations import database
 
-            chosen: list = []
-            with database(self.home, timeout=PLAYBOOK_BUSY_SECONDS) as conn:
-                text = playbook.owner_lessons(conn, lang=self.lang, chosen=chosen)
+            if cached is not None and 0 <= time.monotonic() - cached[0] < PLAYBOOK_TTL_SECONDS:
+                text, chosen = cached[1], list(cached[2])
+            else:
+                chosen = []
+                with database(self.home, timeout=PLAYBOOK_BUSY_SECONDS, readonly=True) as conn:
+                    rev = conn.execute("SELECT COUNT(*), COALESCE(MAX(updated), 0) FROM lesson WHERE status='active'").fetchone()
+                    rev_key = (int(rev[0]), float(rev[1])) if rev else None
+                    if cached is not None and len(cached) >= 4 and cached[3] == rev_key:
+                        text, chosen = cached[1], list(cached[2])
+                    else:
+                        text = playbook.owner_lessons(conn, lang=self.lang, chosen=chosen)
+                with self.recent_lock:
+                    if generation == self._playbook_generation:
+                        self._owner_lessons[self.lang] = (time.monotonic(), text, tuple(chosen), rev_key)
+            with self.recent_lock:
+                if session in self.given:
+                    return None
+                _keep(self.given, session)
             if not text:
                 return None
             stamp = time.time()
@@ -569,6 +729,12 @@ class _Plugin:
             return {"context": text}
         except Exception:   # a turn never waits for, or fails on, its lessons
             return None
+
+    def _clear_deferred_hints(self, payload: dict) -> None:
+        session = payload.get("session_id")
+        if isinstance(session, str) and session:
+            with self.recent_lock:
+                self._deferred_hints.pop(session, None)
 
     def after_turn(self, **payload):
         try:
@@ -579,6 +745,7 @@ class _Plugin:
             self.poke()
 
     def turn_ended(self, **payload):
+        self._clear_deferred_hints(payload)   # never leak a turn's yielded hint onto an unrelated next user turn
         try:
             self.turns.finish(payload)
         except Exception:
@@ -642,6 +809,8 @@ class _Plugin:
             config, problems = safe_settings(self.home, runtime)
             evolution = options(config, runtime, strict=False, problems=problems)
             self.apply_settings(config, evolution)
+            if self.evolution["tool_hints"]:
+                self._warm_later_transforms_async()
             return True
         finally:
             self._settings_lock.release()
@@ -746,37 +915,61 @@ class _Plugin:
 
     # ── what reaches the agent and the owner ─────────────────────────────────────────────────────────
 
+    def compute_later_transforms(self) -> list[dict]:
+        """Compute `transform_tool_result` specs of enabled plugins loaded after Atlas Evolution in `self.home`.
+        Prewarmed off-thread at load and on settings change so `transform_tool_result` never blocks on AST scans."""
+        stamp = self._settings_stamp
+        cached_stamp, specs = self._later_transforms
+        if cached_stamp == stamp:
+            return specs
+        from .ecosystem import hermes_source
+        from .environment import PLUGIN_ID, _plugin_lists, _plugins_of, _read_config, load_order
+
+        runtime_cfg = self.runtime_config if self.runtime_config else _read_config(self.home)
+        enabled, disabled = _plugin_lists(runtime_cfg)
+        source = hermes_source()
+        bundled = source / "plugins" if source is not None else None
+        plugins, _ = _plugins_of(self.home, enabled, disabled, bundled, now=time.time(),
+                                 budget={"left": 8 * 1024 * 1024})
+        ordered = load_order([item for item in plugins if item["state"] == "enabled"])
+        names = [item["name"] for item in ordered]
+        specs = []
+        if PLUGIN_ID in names:
+            for item in ordered[names.index(PLUGIN_ID) + 1:]:
+                hooks = item.get("hooks") or {}
+                hook = hooks.get("transform_tool_result")
+                if isinstance(hook, dict):
+                    if hook.get("outcomes", "any") != "ok":
+                        specs.append(hook)
+                elif ("_unread" in hooks or "transform_tool_result" in (item.get("declared_hooks") or ())):
+                    # Unreadable source or wrapper-registered declared transform: yield conservatively to pre_llm_call.
+                    specs.append({"scope": "any", "tools": [], "outcomes": "any"})
+        self._later_transforms = (stamp, specs)
+        return specs
+
+    def _warm_later_transforms_async(self) -> None:
+        def warm():
+            try:
+                self.compute_later_transforms()
+            except Exception:
+                pass
+
+        try:
+            threading.Thread(target=warm, name="hermes-atlas-evolution-transforms", daemon=True).start()
+        except RuntimeError:
+            pass
+
     def _yields_to_later_transform(self, tool_name: str) -> bool:
         """True when an enabled plugin loaded after this one in `self.home` transforms non-success results for
-        `tool_name`. Cached per settings stamp so tool calls spend 0 ms after the first check."""
+        `tool_name`. Cached per settings stamp so tool calls spend ~0 ms after prewarm."""
         try:
-            stamp = self._settings_stamp
-            cached_stamp, specs = self._later_transforms
-            if cached_stamp != stamp:
-                from .ecosystem import hermes_source
-                from .environment import PLUGIN_ID, _plugin_lists, _plugins_of, _read_config, load_order
-
-                runtime_cfg = self.runtime_config if self.runtime_config else _read_config(self.home)
-                enabled, disabled = _plugin_lists(runtime_cfg)
-                source = hermes_source()
-                bundled = source / "plugins" if source is not None else None
-                plugins, _ = _plugins_of(self.home, enabled, disabled, bundled, now=time.time(),
-                                         budget={"left": 8 * 1024 * 1024})
-                ordered = load_order([item for item in plugins if item["state"] == "enabled"])
-                names = [item["name"] for item in ordered]
-                specs = []
-                if PLUGIN_ID in names:
-                    for item in ordered[names.index(PLUGIN_ID) + 1:]:
-                        hook = (item.get("hooks") or {}).get("transform_tool_result")
-                        if isinstance(hook, dict) and hook.get("outcomes", "any") != "ok":
-                            specs.append(hook)
-                self._later_transforms = (stamp, specs)
+            specs = self.compute_later_transforms()
             if not specs:
                 return False
             from .environment import overlap
 
             probe = {"scope": "only", "tools": [tool_name or ""], "outcomes": "error"}
-            return any(overlap( probe, spec )[0] != "none" for spec in specs)
+            return any(overlap(probe, spec)[0] != "none" for spec in specs)
         except Exception:
             return False
 
@@ -841,7 +1034,7 @@ class _Plugin:
             origin = session_source(platform) or platform
             surface = surface_of(platform, origin)
             if surface == "subagent":
-                others = not self.served_owner(self.parent_of(info.get("session_id")))
+                others = not self.served_owner(self.parent_of(info.get("session_id"), resolve_db=True), resolve_db=True)
             else:
                 others = surface == "gateway" and not self.served_owner(info.get("session_id")) \
                     and not (isinstance(origin, str) and origin.lower() in self.owner_platforms)
@@ -1029,18 +1222,16 @@ def _start(plugin: _Plugin) -> None:
             plugin.warn(name)
 
 
-def _preload() -> None:
-    """In a long-running host (a gateway, the dashboard), import every module of the plugin soon after it loads.
-
-    Hermes replaces a plugin's files when it updates it (by hand, or in another profile by the Mode auto) while a
-    running gateway keeps the code it loaded. Most modules are imported on first use, so one first used after an
-    update would come from the new files and run next to old ones. Loaded at start, the process runs one version
-    until it is restarted, and `status` says when that version is behind the files."""
+def _preload(plugin: _Plugin | None = None) -> None:
+    """In a long-running host (a gateway, the dashboard), import every module of the plugin soon after it loads
+    and prewarm `_later_transforms` off-thread so the first failing tool call pays 0 ms for AST scanning."""
     import os
 
     from .status import process_kind
 
     if process_kind() == "cli" and os.environ.get("HERMES_PLUGIN_HOST_PROCESS") != "1":
+        if plugin is not None and plugin.evolution.get("tool_hints") and plugin.evolution.get("lessons") != "off":
+            plugin._warm_later_transforms_async()
         return   # a short-lived process ends before an update could matter; a plugin host lives as long as Hermes
 
     def load():
@@ -1054,6 +1245,11 @@ def _preload() -> None:
             try:
                 importlib.import_module(f"{__package__}.{info.name}")
             except Exception:   # a module that cannot load here is imported, and fails, where it is used
+                pass
+        if plugin is not None and plugin.evolution.get("tool_hints") and plugin.evolution.get("lessons") != "off":
+            try:
+                plugin.compute_later_transforms()
+            except Exception:
                 pass
 
     try:
@@ -1153,7 +1349,7 @@ def register(ctx):
     plugin.autopilot.claims = runs_passes()
     plugin.autopilot.recheck = runs_passes
     _start(plugin)
-    _preload()
+    _preload(plugin)
 
     measured = plugin.meter.wrap   # every hook is timed where it runs: `status` says what the plugin costs the turn
     for hook, event in (("post_api_request", "api"), ("api_request_error", "api_error"), ("post_auxiliary_call", "aux")):

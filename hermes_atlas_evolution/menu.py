@@ -32,6 +32,7 @@ TEXT = {
         "lesson_modes": {"auto": "automatic", "suggest": "on approval", "off": "off"},
         "loop": "Last learning pass: {last} · Runtime guard {guard} · reflector {reflector}",
         "never": "not yet", "ok": "ok", "failed": "failed", "on": "on", "off": "off", "guard_on": "on", "guard_off": "off",
+        "guard_host": "off in plugin host",
         "yes_value": "yes", "no_value": "no",
         "items": ["Lessons waiting for you ({waiting})", "Open proposals ({proposals})", "Active lessons ({active})",
                   "Decision history and undo", "Mode and automatic actions ({auto})", "Settings", "Which chats count as you",
@@ -235,8 +236,10 @@ TEXT = {
         "active_title": "Active lessons", "active_empty": "No active lesson yet.",
         "active_prompt": "Number to retire · Enter back: ", "retire_q": "Retire this lesson?",
         "retired": "Retired: the agent stops reading it from its next session on.",
-        "effect": "failures per call {before} → {after}", "verdict": {"effective": "helps", "ineffective": "does not help",
-                                                                   "inconclusive": "inconclusive"},
+        "effect": "failures per call {before} → {after}",
+        "effect_day": "failures per day {before} → {after}",
+        "verdict": {"effective": "helps", "ineffective": "does not help",
+                    "inconclusive": "inconclusive"},
         "history_title": "Your latest decisions", "history_empty": "No decision yet.",
         "history_prompt": "Decision number to undo · Enter back: ", "undo_q": "Undo decision {id}?",
         "undone": "Undone.", "undone_mark": "undone",
@@ -244,7 +247,8 @@ TEXT = {
                     "nothing_to_undo": "Not undone: there is nothing to undo for this one (Hermes' own maintenance).",
                     "already_undone": "It was already undone.", "unknown_current": "Not undone: the current value is unknown.",
                     "no_room": "Not undone: the memory file has no room for it now.",
-                    "no_copy": "Not undone: the copy of the memory file is gone."},
+                    "no_copy": "Not undone: the copy of the memory file is gone.",
+                    "unsafe_content": "Not undone: Hermes blocked restoring this entry (prompt-injection check)."},
         "where": {"terminal": "terminal", "dashboard": "panel", "automatic": "automatic"},
         "did": {"approve": "approved", "reject": "rejected", "retire": "retired", "reactivate": "reactivated",
                 "set": "changed", "remove": "removed", "apply": "applied"},
@@ -270,10 +274,11 @@ TEXT = {
         "memory_off": " · turned off in Hermes", "memory_missing": "{file}: no entries yet",
         "memory_none": "Nothing repeats. Each entry appears once.",
         "memory_issues": "What repeats (removing one saves about {tokens} tokens on every turn):",
-        "memory_issues_free": "What repeats (Hermes already sends an identical repeat only once; removing it tidies the file):",
+        "memory_issues_free": "What repeats or conflicts (Hermes already sends an identical repeat only once; review conflicts carefully):",
         "list_changed": "It changed meanwhile (the panel or another terminal): look at it again; nothing was written.",
         "kinds": {"exact": "same entry twice", "variant": "the same entry, differing only in case or spacing",
-                  "contained": "one entry says what the other says", "similar": "very similar entries"},
+                  "contained": "one entry says what the other says", "similar": "very similar entries",
+                  "conflict": "possible conflicting number or version — review before removing"},
         "memory_prompt": "Number to choose which one stays · Enter back: ",
         "keep_prompt": "1 keep the first (removes the second) · 2 keep the second · Enter back: ",
         "memory_removed": "Removed. A copy of the file is in evolution/memory-backups; to undo it: option 4 of this menu (history). New sessions read the change.",
@@ -293,7 +298,7 @@ TEXT = {
         "lesson_modes": {"auto": "automáticas", "suggest": "com aprovação", "off": "desligadas"},
         "loop": "Última rodada: {last} · Proteção do Hermes {guard} · refletor {reflector}",
         "never": "ainda não", "ok": "ok", "failed": "falhou", "on": "ligado", "off": "desligado", "guard_on": "ligada",
-        "guard_off": "desligada", "yes_value": "sim", "no_value": "não",
+        "guard_off": "desligada", "guard_host": "desligada no host de plugins", "yes_value": "sim", "no_value": "não",
         "items": ["Lições esperando você ({waiting})", "Propostas abertas ({proposals})", "Lições ativas ({active})",
                   "Histórico de decisões e desfazer", "Modo e ações automáticas ({auto})", "Configurações",
                   "Quem é você nos chats", "Memória do Hermes: repetições e espaço", "Resumo dos últimos 7 dias",
@@ -501,8 +506,10 @@ TEXT = {
         "active_title": "Lições ativas", "active_empty": "Nenhuma lição ativa ainda.",
         "active_prompt": "Número para aposentar · Enter volta: ", "retire_q": "Aposentar esta lição?",
         "retired": "Aposentada: o agente deixa de lê-la a partir da próxima sessão.",
-        "effect": "falhas por chamada {before} → {after}", "verdict": {"effective": "ajuda", "ineffective": "não ajuda",
-                                                                     "inconclusive": "inconclusivo"},
+        "effect": "falhas por chamada {before} → {after}",
+        "effect_day": "falhas por dia {before} → {after}",
+        "verdict": {"effective": "ajuda", "ineffective": "não ajuda",
+                    "inconclusive": "inconclusivo"},
         "history_title": "Suas últimas decisões", "history_empty": "Nenhuma decisão ainda.",
         "history_prompt": "Número da decisão para desfazer · Enter volta: ", "undo_q": "Desfazer a decisão {id}?",
         "undone": "Desfeito.", "undone_mark": "desfeita",
@@ -510,7 +517,8 @@ TEXT = {
                     "nothing_to_undo": "Não desfeito: não há nada a desfazer nesta (manutenção do próprio Hermes).",
                     "already_undone": "Já estava desfeita.", "unknown_current": "Não desfeito: o valor atual é desconhecido.",
                     "no_room": "Não desfeito: o arquivo de memória não tem espaço para ela agora.",
-                    "no_copy": "Não desfeito: a cópia do arquivo de memória não existe mais."},
+                    "no_copy": "Não desfeito: a cópia do arquivo de memória não existe mais.",
+                    "unsafe_content": "Não desfeito: o Hermes bloqueou restaurar esta entrada (checagem contra injeção de instruções)."},
         "where": {"terminal": "terminal", "dashboard": "painel", "automatic": "automático"},
         "did": {"approve": "aprovou", "reject": "rejeitou", "retire": "aposentou", "reactivate": "reativou",
                 "set": "mudou", "remove": "removeu", "apply": "aplicou"},
@@ -536,10 +544,11 @@ TEXT = {
         "memory_off": " · desligada no Hermes", "memory_missing": "{file}: nenhuma entrada ainda",
         "memory_none": "Nada se repete. Cada entrada aparece uma vez.",
         "memory_issues": "O que se repete (remover uma economiza cerca de {tokens} tokens em todo turno):",
-        "memory_issues_free": "O que se repete (o Hermes já envia uma repetição idêntica uma vez só; removê-la arruma o arquivo):",
+        "memory_issues_free": "O que se repete ou conflita (o Hermes já envia uma repetição idêntica uma vez só; confira conflitos antes de remover):",
         "list_changed": "Mudou nesse meio-tempo (o painel ou outro terminal): veja de novo; nada foi gravado.",
         "kinds": {"exact": "a mesma entrada duas vezes", "variant": "a mesma entrada, diferindo só em maiúsculas ou espaços",
-                  "contained": "uma entrada diz o que a outra já diz", "similar": "entradas muito parecidas"},
+                  "contained": "uma entrada diz o que a outra já diz", "similar": "entradas muito parecidas",
+                  "conflict": "possível número ou versão conflitante — confira antes de remover"},
         "memory_prompt": "Número para escolher qual fica · Enter volta: ",
         "keep_prompt": "1 manter a primeira (remove a segunda) · 2 manter a segunda · Enter volta: ",
         "memory_removed": "Removida. Uma cópia do arquivo está em evolution/memory-backups; para desfazer: opção 4 deste menu (histórico). As novas sessões já leem a mudança.",
@@ -1151,8 +1160,10 @@ class Menu:
                     active=_plural(self.t["n_active"], counts["active"]),
                     waiting=_plural(self.t["n_waiting"], counts["waiting"]),
                     proposals=_plural(self.t["n_proposals"], counts["proposals"])))
+                rg = state["runtime_guard"]
+                guard_key = "guard_host" if rg.get("state") == "host" else ("guard_on" if rg["enabled"] else "guard_off")
                 self.io.say(self.t["loop"].format(last=last_text,
-                                                  guard=self.t["guard_on" if state["runtime_guard"]["enabled"] else "guard_off"],
+                                                  guard=self.t[guard_key],
                                                   reflector=self.t["on" if state["reflector"]["enabled"] else "off"]))
                 self.io.say(self.n("auto_line", automatic.get("last_7d", 0), mode=counts["auto"]))
                 ideas = self.suggestions(state, items)
@@ -1378,8 +1389,13 @@ class Menu:
         if action == "apply":
             result = admin.decide(home, self.runtime, {"kind": "apply", "id": item["id"]}, now=self.clock(),
                                   lang=self.lang, actor="terminal")
-            self.io.say(self.t["applied"].format(undo=self.undo_text(result, item)) if result.get("applied")
-                        else self.t["already"] if result.get("reason") == "already" else self.t["changed"])
+            if result.get("applied"):
+                self.io.say(self.t["applied"].format(undo=self.undo_text(result, item)))
+            else:
+                why = result.get("reason")
+                reasons = {"already": self.t["already"], "not_open": self.t["changed"], "changed": self.t["changed"],
+                           "busy": self.t["skip_busy"], "one_by_one": self.t["skip_one_by_one"]}
+                self.io.say(reasons.get(why, self.t["error"].format(message=self._(str(why)))) if why else self.t["changed"])
             return
         now_item = next((row for row in self.open_proposals(home) if row["id"] == item["id"]), None)
         if now_item is None or (now_item["evidence"], now_item["command"]) != (item["evidence"], item["command"]):
@@ -1596,7 +1612,8 @@ class Menu:
                 verdict = self.t["verdict"].get(item["verdict"] or "", "")
                 effect = ""
                 if item["rate_before"] is not None and item["rate_after"] is not None:
-                    effect = " · " + self.t["effect"].format(before=f"{item['rate_before']:.2f}",
+                    tpl_key = "effect_day" if item.get("basis") == "failures_per_day" else "effect"
+                    effect = " · " + self.t[tpl_key].format(before=f"{item['rate_before']:.2f}",
                                                             after=f"{item['rate_after']:.2f}")
                 self.io.say(f"  {number:>2}  [{item['tool']}] {origin}{' · ' + verdict if verdict else ''}{effect}")
                 self.io.para(item["lesson"])

@@ -5,7 +5,7 @@ description: Run the Atlas Evolution review with the owner - inspect fleet healt
 
 # Evolution review
 
-Atlas Evolution (`0.14.2`) observes every Hermes profile without storing conversation content, turns recurring tool failures into short measured lessons with zero-conflict coexistence alongside other plugins, tracks post-update drift (`overlay_pins`, stashes, provenance), and surfaces reversible maintenance proposals.
+Atlas Evolution (`0.14.3`) observes every Hermes profile (`0.23.1` – `1.0.0+`) without storing conversation content, turns recurring tool failures and same-turn causal recoveries into short measured lessons (`%/call` or `/day`) with zero-conflict coexistence alongside other plugins, tracks the 5-part **Evolution Index** (`0–100`), detects post-update drift (`overlay_pins`, stashes, provenance), and surfaces reversible maintenance proposals.
 
 - **Assisted mode** (`assist`, default): by itself it only removes a memory entry repeated word for word between `MEMORY.md` and `USER.md` (keeping a backup copy first).
 - **Auto mode** (`auto`, turned on by the owner, or for every profile with `hermes -p default evolution fleet auto on`): also locks skills the curator keeps rewriting, installs itself from the Hermes plugin catalog in active profiles that never had it, moves failed `.install-*` folders to its 30-day trash, repairs a broken gateway systemd unit when no gateway is alive, and runs a weekly `hermes pm gc` when safe. It never updates itself; updates come only from Hermes.
