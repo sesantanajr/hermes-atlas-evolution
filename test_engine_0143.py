@@ -490,14 +490,17 @@ class EcosystemDoctorCareAndGuardTest(unittest.TestCase):
             self.assertEqual(built["system"]["reboot_required"], False)
 
     def test_runtime_guard_0143_nested_substitutions_kill_zero_inline_syscalls_and_operator_cli(self):
-        home = Path("/home/owner")
+        from pathlib import PurePosixPath
+
+        home = PurePosixPath("/home/owner")
         profile = home / ".hermes"
         own = (profile / "plugins" / "hermes-atlas-evolution",)
-        protected = (profile, Path("/opt/hermes/venv"))
-        trees = (Path("/opt/hermes/venv"),)
+        protected = (profile, PurePosixPath("/opt/hermes/venv"))
+        trees = (PurePosixPath("/opt/hermes/venv"),)
 
         def verdict(cmd: str):
-            res = guard.check("terminal", {"command": cmd}, protected=protected, home=home, profile=profile, trees=trees, own=own)
+            with patch.object(guard, "_WINDOWS", False):
+                res = guard.check("terminal", {"command": cmd}, protected=protected, home=home, profile=profile, trees=trees, own=own)
             return None if res is None else res["kind"]
 
         # Nested $( ( ... ) ) command substitution
