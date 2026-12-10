@@ -73,8 +73,10 @@ class RepoDocs0142Test(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "POSIX sh")
     def test_installer_supports_version_and_trilingual_help(self):
+        plugin_yaml = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
+        version = re.search(r'^version:\s*"([^"]+)"', plugin_yaml, re.M).group(1)
         ver = subprocess.run(["sh", str(ROOT / "install.sh"), "--version"], capture_output=True, text=True, check=True)
-        self.assertIn("hermes-atlas-evolution 0.14.2", ver.stdout)
+        self.assertIn(f"hermes-atlas-evolution {version}", ver.stdout)
         es_help = subprocess.run(
             ["sh", str(ROOT / "install.sh"), "--help"],
             env={**os.environ, "LC_ALL": "es_ES.UTF-8"},
